@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Interactive client-side time-frequency spectrogram analyzer supporting Linear STFT, Log-Frequency, Mel, Constant-Q, and Chroma with aligned Stereo Mid/Side analysis and live microphone capture." />
+  <title>WebSTFT — Interactive Audio Spectrogram Analyzer</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Unified Single-Row Top Bar (Desktop, Landscape, & Portrait) -->
+    <header class="top-bar">
+      <div class="unified-bar" aria-label="Transport and Actions">
+        <div class="brand hide-compact">
+          <img src="./favicon.svg" class="brand-logo" alt="" aria-hidden="true" />
+          <span class="brand-name">WebSTFT</span>
+        </div>
+
+        <button id="btn-top-mic" type="button" class="btn btn-mic" title="Listen / Stop Microphone">
+          ●<span class="hide-xs"> Mic</span>
+        </button>
+        <button id="btn-restart" type="button" class="btn btn-icon hide-xs" title="Jump to start">⏮</button>
+        <button id="btn-play-pause" type="button" class="btn btn-icon top-play-btn" title="Play / Pause (Space)">▶</button>
+
+        <div class="speed-control" title="Playback speed (0.05×–16×). Type any speed or click ▾ for presets">
+          <input
+            id="transport-speed"
+            type="text"
+            inputmode="decimal"
+            class="speed-input"
+            value="1×"
+            spellcheck="false"
+            autocomplete="off"
+            aria-label="Playback speed"
+          />
+          <button
+            id="btn-speed-presets"
+            type="button"
+            class="speed-preset-btn"
+            aria-label="Playback speed presets"
+            aria-haspopup="menu"
+            aria-expanded="false"
+          >▾</button>
+        </div>
+
+        <button id="btn-loop" type="button" class="btn btn-icon top-loop" title="Toggle Loop" aria-pressed="false">↻</button>
+
+        <span class="top-spacer"></span>
+
+        <!-- Wide desktop: 3-way Stereo | Mid | Side selector -->
+        <div id="top-monitor-group" class="segmented monitor-group top-monitor-wide" role="group" aria-label="Channel view and monitor mode" title="View &amp; listen: Stereo (B), Mid (M), or Side (S)">
+          <button type="button" class="seg-btn active" data-monitor="stereo">Stereo</button>
+          <button type="button" class="seg-btn" data-monitor="mid">Mid</button>
+          <button type="button" class="seg-btn" data-monitor="side">Side</button>
+        </div>
+
+        <!-- Compact / mobile: cycling Stereo ↻ pill -->
+        <button id="btn-top-monitor" type="button" class="btn btn-ghost top-monitor-compact" title="Cycle Stereo / Mid / Side view &amp; audio">
+          Stereo ↻
+        </button>
+
+        <button id="btn-export-menu" type="button" class="btn btn-ghost" title="Export PNG screenshot or WAV audio" aria-haspopup="menu" aria-expanded="false">
+          Export ▾
+        </button>
+        <button id="btn-toggle-controls" type="button" class="btn btn-ghost" title="Toggle Source &amp; Analysis Controls">
+          ⚙<span class="hide-xs"> Controls</span>
+        </button>
+      </div>
+
+      <!-- Status Banner -->
+      <div id="status-banner" class="status-banner" hidden role="status"></div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <div class="stage">
+        <!-- Viewport-Aligned Progress & Visible-Window Timeline -->
+        <div id="timeline-bar" class="timeline-bar" aria-label="Playback Timeline">
+          <span id="time-cur" class="mono-readout timeline-time timeline-cur">0.00s</span>
+          <div class="timeline-track-wrap">
+            <div class="timeline-track-bg"></div>
+            <div id="timeline-window" class="timeline-window" hidden></div>
+            <div id="timeline-progress" class="timeline-progress"></div>
+            <input
+              id="transport-seek"
+              type="range"
+              class="timeline-seek"
+              min="0"
+              max="1"
+              step="0.005"
+              value="0"
+              aria-label="Seek audio position"
+            />
+          </div>
+          <span id="time-dur" class="mono-readout timeline-time timeline-dur">0.0s</span>
+        </div>
+
+        <section id="spectrogram-viewport" class="spectrogram-viewport">
+          <canvas id="spectrogram-gl" class="spec-canvas"></canvas>
+          <canvas id="spectrogram-overlay" class="spec-canvas overlay-canvas"></canvas>
+
+          <!-- Compute Progress Pill -->
+          <div id="compute-progress" class="compute-progress" hidden>
+            <span id="compute-progress-label">Computing…</span>
+            <div class="progress-track">
+              <div id="compute-progress-bar" class="progress-bar"></div>
+            </div>
+          </div>
+
+          <!-- Empty State Welcome Overlay -->
+          <div id="empty-state" class="empty-state">
+            <div class="empty-card">
+              <h1>WebSTFT</h1>
+              <p>
+                Interactive time-frequency spectrogram analyzer for audio DSP practitioners.
+                Supports Linear STFT, Log-Frequency, Mel, multi-rate Constant-Q, and Chroma with aligned
+                <strong>Mid (L+R)/2</strong> &amp; <strong>Side (L−R)/2</strong> stereo views.
+              </p>
+              <div class="empty-actions">
+                <button id="empty-btn-mic" type="button" class="btn btn-primary">● Listen to Microphone</button>
+                <button id="empty-btn-file" type="button" class="btn btn-secondary">Upload Audio File</button>
+                <button id="empty-btn-demo" type="button" class="btn btn-secondary">Load Stereo M/S Demo</button>
+              </div>
+              <p class="empty-hints">
+                Drag horizontally to scrub · Scroll or pinch to zoom time window · Press <kbd>Space</kbd> to play,
+                <kbd>B</kbd>/<kbd>M</kbd>/<kbd>S</kbd> to switch Stereo / Mid / Side view &amp; audio
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Mobile Drawer Backdrop -->
+      <div id="drawer-backdrop" class="drawer-backdrop"></div>
+
+      <!-- Source & Analysis Controls Drawer (Docked Right on Desktop & Mobile Landscape; Bottom Sheet on Portrait) -->
+      <aside id="controls-drawer" class="controls-drawer" aria-label="Source and Spectrogram Controls">
+        <div class="drawer-header">
+          <h2 id="drawer-title">Source &amp; Controls</h2>
+          <button id="btn-close-drawer" type="button" class="btn btn-icon" aria-label="Close panel">✕</button>
+        </div>
+
+        <div id="drawer-controls-body" class="drawer-body">
+          <!-- Audio Source -->
+          <div class="control-group">
+            <div class="group-header-row">
+              <label class="group-title">Audio Source</label>
+              <span id="source-title" class="source-badge" title="No audio loaded">No audio loaded</span>
+            </div>
+            <div class="source-tabs" role="tablist" aria-label="Audio Source">
+              <button type="button" class="tab-btn active" data-source-tab="mic" role="tab">Mic</button>
+              <button type="button" class="tab-btn" data-source-tab="url" role="tab">URL</button>
+              <button type="button" class="tab-btn" data-source-tab="file" role="tab">Upload</button>
+              <button type="button" class="tab-btn" data-source-tab="demo" role="tab">Demo</button>
+            </div>
+
+            <div class="drawer-source-controls">
+              <!-- Microphone Panel (Default) -->
+              <div class="source-panel" data-source-panel="mic">
+                <button id="btn-mic-toggle" type="button" class="btn btn-mic">● Listen</button>
+                <div class="mic-meter" title="Input RMS level">
+                  <div id="mic-meter-fill" class="mic-meter-fill"></div>
+                </div>
+                <label class="inline-check" title="Rolling recording buffer cap (retains most recent N seconds)">
+                  <span>Buffer</span>
+                  <select id="ctrl-mic-max-dur" class="select-input compact-select" aria-label="Maximum recording buffer duration">
+                    <option value="30">30s</option>
+                    <option value="60" selected>60s</option>
+                    <option value="120">120s</option>
+                    <option value="300">300s</option>
+                  </select>
+                </label>
+                <label class="inline-check" title="Disable browser echo cancellation, noise suppression, and AGC">
+                  <input id="ctrl-mic-raw" type="checkbox" checked />
+                  <span>Raw</span>
+                </label>
+                <label class="inline-check" title="Capture 2-channel stereo microphone as Mid/Side if hardware supports it">
+                  <input id="ctrl-mic-stereo" type="checkbox" />
+                  <span>Stereo</span>
+                </label>
+              </div>
+
+              <!-- URL Panel -->
+              <div class="source-panel" data-source-panel="url" hidden>
+                <input
+                  id="input-audio-url"
+                  type="url"
+                  class="text-input url-input"
+                  placeholder="https://example.com/audio.wav (CORS-enabled)"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                <button id="btn-load-url" type="button" class="btn btn-primary">Load</button>
+              </div>
+
+              <!-- File Upload Panel -->
+              <div class="source-panel" data-source-panel="file" hidden>
+                <input
+                  id="input-audio-file"
+                  type="file"
+                  accept="audio/*,.wav,.flac,.mp3,.ogg,.m4a,.aac,.opus,.webm"
+                  hidden
+                />
+                <button id="btn-pick-file" type="button" class="btn btn-primary">Choose Audio File…</button>
+                <span class="hint-text">or drag &amp; drop anywhere</span>
+              </div>
+
+              <!-- Synthetic Demo Panel -->
+              <div class="source-panel" data-source-panel="demo" hidden>
+                <select id="select-demo-signal" class="select-input"></select>
+                <button id="btn-load-demo" type="button" class="btn btn-primary">Generate</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Frequency Mapping -->
+          <div class="control-group">
+            <label class="group-title">Frequency Mapping</label>
+            <div class="segmented transform-tabs" role="group" aria-label="Frequency mapping">
+              <button type="button" class="seg-btn" data-transform="linear">Linear</button>
+              <button type="button" class="seg-btn" data-transform="log">Log</button>
+              <button type="button" class="seg-btn active" data-transform="mel">Mel</button>
+              <button type="button" class="seg-btn" data-transform="cqt">CQT</button>
+              <button type="button" class="seg-btn" data-transform="chroma">Chroma</button>
+            </div>
+            <div id="dsp-meta-summary" class="dsp-summary">No audio loaded</div>
+          </div>
+
+          <!-- Time-Frequency Analysis -->
+          <div class="control-group">
+            <label class="group-title">Time-Frequency Analysis</label>
+
+            <div class="dual-field-row">
+              <label class="field-col">
+                <span>Window</span>
+                <select id="ctrl-window-type" class="select-input full"></select>
+              </label>
+              <label id="row-zero-pad" class="field-col">
+                <span>FFT Pad</span>
+                <select id="ctrl-zero-pad" class="select-input full">
+                  <option value="1" selected>1× (Auto)</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                  <option value="8">8×</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="row-kaiser-beta" class="ctrl-row" hidden>
+              <label for="ctrl-kaiser-beta">Kaiser β</label>
+              <div class="slider-pair">
+                <input id="ctrl-kaiser-beta" type="range" min="0" max="20" step="0.2" value="8.6" />
+                <input id="ctrl-kaiser-beta-num" type="number" class="num-input" min="0" max="25" step="0.2" value="8.6" />
+              </div>
+            </div>
+
+            <div id="row-window-ms" class="ctrl-row">
+              <label for="ctrl-window-ms">Win (ms)</label>
+              <div class="slider-pair">
+                <input id="ctrl-window-ms" type="range" min="2" max="250" step="1" value="40" />
+                <input id="ctrl-window-ms-num" type="number" class="num-input" min="2" max="500" step="1" value="40" />
+              </div>
+            </div>
+
+            <div class="ctrl-row">
+              <label for="ctrl-hop-ms">Hop (ms)</label>
+              <div class="slider-pair">
+                <input id="ctrl-hop-ms" type="range" min="1" max="100" step="0.5" value="10" />
+                <input id="ctrl-hop-ms-num" type="number" class="num-input" min="0.5" max="200" step="0.5" value="10" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Context: Linear / Log STFT Frequency Range -->
+          <div id="section-stft-freq" class="control-group" hidden>
+            <label class="group-title">Frequency Range (Hz)</label>
+            <div class="dual-field-row">
+              <label class="field-col">
+                <span>Min Hz</span>
+                <input id="ctrl-disp-fmin" type="number" class="num-input full" min="0" max="24000" step="10" value="0" />
+              </label>
+              <label class="field-col">
+                <span>Max Hz</span>
+                <input id="ctrl-disp-fmax" type="number" class="num-input full" min="50" max="96000" step="100" value="24000" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Context: Mel Filterbank -->
+          <div id="section-mel" class="control-group">
+            <label class="group-title">Mel Filterbank</label>
+            <div class="ctrl-row">
+              <label for="ctrl-n-mels">Bands</label>
+              <div class="slider-pair">
+                <input id="ctrl-n-mels" type="range" min="16" max="512" step="8" value="256" />
+                <input id="ctrl-n-mels-num" type="number" class="num-input" min="16" max="512" step="1" value="256" />
+              </div>
+            </div>
+            <div class="triple-field-row">
+              <label class="field-col">
+                <span>Scale</span>
+                <select id="ctrl-mel-scale" class="select-input full">
+                  <option value="slaney" selected>Slaney</option>
+                  <option value="htk">HTK</option>
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Min Hz</span>
+                <input id="ctrl-mel-fmin" type="number" class="num-input full" min="0" max="20000" step="10" value="0" />
+              </label>
+              <label class="field-col">
+                <span>Max Hz</span>
+                <input id="ctrl-mel-fmax" type="number" class="num-input full" min="100" max="96000" step="100" value="24000" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Context: Constant-Q Transform -->
+          <div id="section-cqt" class="control-group" hidden>
+            <label class="group-title">Constant-Q Transform</label>
+            <div class="dual-field-row">
+              <label class="field-col">
+                <span>Base Note</span>
+                <select id="ctrl-cqt-fmin-preset" class="select-input full">
+                  <option value="27.5">A0 (27.5)</option>
+                  <option value="32.70319566" selected>C1 (32.7)</option>
+                  <option value="55">A1 (55.0)</option>
+                  <option value="65.40639133">C2 (65.4)</option>
+                  <option value="130.81278265">C3 (130.8)</option>
+                  <option value="custom">Custom…</option>
+                </select>
+              </label>
+              <label class="field-col">
+                <span>f_min (Hz)</span>
+                <input id="ctrl-cqt-fmin" type="number" class="num-input full" min="10" max="2000" step="0.1" value="32.70" />
+              </label>
+            </div>
+            <div class="dual-field-row">
+              <label class="field-col">
+                <span>Bins / Oct</span>
+                <select id="ctrl-cqt-bpo" class="select-input full">
+                  <option value="12">12 (Semi)</option>
+                  <option value="24" selected>24 (Quarter)</option>
+                  <option value="36">36 (Third)</option>
+                  <option value="48">48 (Fine)</option>
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Octaves</span>
+                <div class="slider-pair">
+                  <input id="ctrl-cqt-octaves" type="range" min="3" max="10" step="1" value="8" />
+                  <input id="ctrl-cqt-octaves-num" type="number" class="num-input tiny" min="2" max="10" step="1" value="8" />
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Context: Chroma (CQT Pitch-Class Folding) -->
+          <div id="section-chroma" class="control-group" hidden>
+            <div class="group-header-row">
+              <label class="group-title">Chromagram (CQT)</label>
+              <label class="inline-check" title="Normalize each active frame relative to its strongest pitch class (0 dB peak)">
+                <input id="ctrl-chroma-norm" type="checkbox" />
+                <span>Frame Norm</span>
+              </label>
+            </div>
+            <div class="triple-field-row">
+              <label class="field-col">
+                <span>Pitch Bins</span>
+                <select id="ctrl-chroma-bins" class="select-input full">
+                  <option value="12" selected>12 (Semi)</option>
+                  <option value="24">24 (Quarter)</option>
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Base Oct</span>
+                <select id="ctrl-chroma-fmin" class="select-input full">
+                  <option value="32.70319566" selected>C1 (32.7)</option>
+                  <option value="65.40639133">C2 (65.4)</option>
+                  <option value="130.81278265">C3 (130.8)</option>
+                </select>
+              </label>
+              <label class="field-col">
+                <span>Octaves</span>
+                <input id="ctrl-chroma-octaves" type="number" class="num-input full" min="2" max="9" step="1" value="7" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Color & dB Limits (Condensed) -->
+          <div class="control-group">
+            <div class="group-header-row">
+              <label class="group-title">Color &amp; Limits (dB)</label>
+              <button id="btn-auto-db" type="button" class="btn btn-xs">Auto</button>
+            </div>
+
+            <div class="cmap-select-row">
+              <select id="ctrl-colormap" class="select-input full" aria-label="Colormap"></select>
+              <label class="inline-check">
+                <input id="ctrl-colormap-invert" type="checkbox" />
+                <span>Invert</span>
+              </label>
+            </div>
+
+            <div class="dual-range" title="Drag handles to adjust Min / Max dB">
+              <div class="dual-range-track">
+                <div id="ctrl-colormap-preview" class="dual-range-fill"></div>
+              </div>
+              <input id="ctrl-db-min" type="range" min="-140" max="20" step="1" value="-100" aria-label="Minimum dB" />
+              <input id="ctrl-db-max" type="range" min="-140" max="20" step="1" value="0" aria-label="Maximum dB" />
+            </div>
+
+            <div class="db-num-row">
+              <label class="inline-num">
+                <span>Min</span>
+                <input id="ctrl-db-min-num" type="number" class="num-input" min="-150" max="15" step="1" value="-100" />
+              </label>
+              <label class="inline-num">
+                <span>Max</span>
+                <input id="ctrl-db-max-num" type="number" class="num-input" min="-140" max="20" step="1" value="0" />
+              </label>
+              <span class="db-unit">dB</span>
+            </div>
+          </div>
+
+          <!-- Sliding View & Display Options (Condensed) -->
+          <div class="control-group">
+            <label class="group-title">
+              View Window <span id="view-dur-half-label" class="muted-inline">(±5.0s)</span>
+            </label>
+            <div class="ctrl-row">
+              <label for="ctrl-view-dur">Span (s)</label>
+              <div class="slider-pair">
+                <input id="ctrl-view-dur" type="range" min="1" max="60" step="0.5" value="10" />
+                <input id="ctrl-view-dur-num" type="number" class="num-input" min="0.5" max="60" step="0.5" value="10" />
+              </div>
+            </div>
+            <div class="display-inline-row">
+              <select id="ctrl-time-axis-mode" class="select-input compact-select" aria-label="Time axis mode">
+                <option value="absolute" selected>Abs Time</option>
+                <option value="relative">Rel (±s)</option>
+              </select>
+              <label class="inline-check">
+                <input id="ctrl-show-grid" type="checkbox" checked />
+                <span>Grid</span>
+              </label>
+              <label class="inline-check">
+                <input id="ctrl-smooth-interp" type="checkbox" checked />
+                <span>Smooth</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Playback Speed Preset Menu -->
+  <div id="speed-dropdown" class="export-menu speed-menu" role="menu" hidden>
+    <button type="button" class="export-item speed-preset-item" data-speed="0.1" role="menuitem">0.1×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="0.25" role="menuitem">0.25×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="0.5" role="menuitem">0.5×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="0.75" role="menuitem">0.75×</button>
+    <button type="button" class="export-item speed-preset-item active" data-speed="1" role="menuitem">1×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="1.25" role="menuitem">1.25×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="1.5" role="menuitem">1.5×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="2" role="menuitem">2×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="4" role="menuitem">4×</button>
+    <button type="button" class="export-item speed-preset-item" data-speed="8" role="menuitem">8×</button>
+  </div>
+
+  <!-- Export Dropdown Menu (PNG Screenshot & WAV Audio) -->
+  <div id="export-dropdown" class="export-menu" role="menu" hidden>
+    <button id="btn-export-png" type="button" class="export-item" role="menuitem">
+      <span>Screenshot</span>
+      <span class="export-ext">.png</span>
+    </button>
+    <button id="btn-export-wav" type="button" class="export-item" role="menuitem">
+      <span>Audio File</span>
+      <span class="export-ext">.wav</span>
+    </button>
+  </div>
+
+  <!-- Full-Window Drag-and-Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+    <div class="drop-box">
+      <div class="drop-icon">⬇</div>
+      <div class="drop-text">Drop audio file to analyze</div>
+      <div class="drop-sub">WAV · FLAC · MP3 · OGG · M4A · OPUS · WebM</div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

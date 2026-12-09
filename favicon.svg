@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="WebSTFT logo: Mel spectrogram of spoken S-T-F-T (/ɛs ti ɛf ti/)">
+  <!-- Mel-scale (0-8 kHz) Viridis spectrogram of spoken "S T F T" (/ɛ s t i ɛ f t i/) -->
+  <defs>
+    <clipPath id="frame">
+      <rect x="4" y="4" width="56" height="56" rx="12"/>
+    </clipPath>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1d0b36" stroke="#30363d" stroke-width="2.5"/>
+  <g clip-path="url(#frame)">
+    <!-- /ɛ/ ("S" vowel: F1 560 Hz, F2 1850 Hz, F3 2600 Hz) -->
+    <g stroke-linecap="round">
+      <line x1="6.5" y1="26.0" x2="12.6" y2="26.0" stroke="#21918c" stroke-width="3.2" opacity="0.55"/>
+      <line x1="6.5" y1="26.0" x2="12.6" y2="26.0" stroke="#5ec962" stroke-width="1.4" opacity="0.88"/>
+      <line x1="6.5" y1="31.5" x2="12.6" y2="31.5" stroke="#21918c" stroke-width="4.4" opacity="0.55"/>
+      <line x1="6.5" y1="31.5" x2="12.6" y2="31.5" stroke="#fde725" stroke-width="2.0"/>
+      <line x1="6.5" y1="45.5" x2="12.6" y2="45.5" stroke="#21918c" stroke-width="4.8" opacity="0.58"/>
+      <line x1="6.5" y1="45.5" x2="12.6" y2="45.5" stroke="#fde725" stroke-width="2.2"/>
+    </g>
+
+    <!-- /s/ ("S" alveolar fricative: intense 4-8 kHz noise, dark silence below) -->
+    <rect x="13.8" y="7.5" width="6.2" height="13.5" rx="1.6" fill="#21918c" opacity="0.55"/>
+    <g opacity="0.95">
+      <rect x="14.4" y="8.4"  width="1.7" height="1.7" rx="0.5" fill="#fde725"/>
+      <rect x="17.3" y="9.1"  width="1.7" height="1.7" rx="0.5" fill="#5ec962"/>
+      <rect x="15.7" y="11.2" width="1.7" height="1.7" rx="0.5" fill="#5ec962"/>
+      <rect x="17.8" y="12.3" width="1.7" height="1.7" rx="0.5" fill="#fde725"/>
+      <rect x="14.3" y="13.8" width="1.7" height="1.7" rx="0.5" fill="#fde725"/>
+      <rect x="16.4" y="15.0" width="1.7" height="1.7" rx="0.5" fill="#5ec962"/>
+      <rect x="14.7" y="17.1" width="1.7" height="1.7" rx="0.5" fill="#5ec962"/>
+      <rect x="17.4" y="17.8" width="1.7" height="1.7" rx="0.5" fill="#fde725"/>
+    </g>
+
+    <!-- [t] ("T" stop closure gap x=20..22.8 + sharp broadband release burst) -->
+    <line x1="23.8" y1="9.0" x2="23.8" y2="54.0" stroke="#21918c" stroke-width="3.2" stroke-linecap="round" opacity="0.55"/>
+    <line x1="23.8" y1="9.0" x2="23.8" y2="43.0" stroke="#fde725" stroke-width="1.5" stroke-linecap="round"/>
+
+    <!-- /i/ ("T" high-front vowel: low F1 300 Hz, high F2 2320 Hz + F3 3050 Hz) -->
+    <g stroke-linecap="round">
+      <line x1="25.6" y1="23.2" x2="31.3" y2="23.2" stroke="#21918c" stroke-width="3.0" opacity="0.55"/>
+      <line x1="25.6" y1="23.2" x2="31.3" y2="23.2" stroke="#5ec962" stroke-width="1.3" opacity="0.88"/>
+      <line x1="25.6" y1="27.8" x2="31.3" y2="27.8" stroke="#21918c" stroke-width="4.2" opacity="0.55"/>
+      <line x1="25.6" y1="27.8" x2="31.3" y2="27.8" stroke="#fde725" stroke-width="1.9"/>
+      <line x1="25.6" y1="50.0" x2="31.3" y2="50.0" stroke="#21918c" stroke-width="4.6" opacity="0.58"/>
+      <line x1="25.6" y1="50.0" x2="31.3" y2="50.0" stroke="#fde725" stroke-width="2.1"/>
+    </g>
+
+    <!-- /ɛ/ ("F" vowel: F1 560 Hz, F2 1850 Hz, F3 2600 Hz) -->
+    <g stroke-linecap="round">
+      <line x1="32.7" y1="26.0" x2="38.2" y2="26.0" stroke="#21918c" stroke-width="3.2" opacity="0.55"/>
+      <line x1="32.7" y1="26.0" x2="38.2" y2="26.0" stroke="#5ec962" stroke-width="1.4" opacity="0.88"/>
+      <line x1="32.7" y1="31.5" x2="38.2" y2="31.5" stroke="#21918c" stroke-width="4.4" opacity="0.55"/>
+      <line x1="32.7" y1="31.5" x2="38.2" y2="31.5" stroke="#fde725" stroke-width="2.0"/>
+      <line x1="32.7" y1="45.5" x2="38.2" y2="45.5" stroke="#21918c" stroke-width="4.8" opacity="0.58"/>
+      <line x1="32.7" y1="45.5" x2="38.2" y2="45.5" stroke="#fde725" stroke-width="2.2"/>
+    </g>
+
+    <!-- /f/ ("F" labiodental fricative: softer, broader diffuse 1.5-7.5 kHz noise) -->
+    <rect x="39.3" y="9.0" width="5.8" height="25.0" rx="1.6" fill="#3b528b" opacity="0.52"/>
+    <g opacity="0.82">
+      <rect x="40.0" y="10.4" width="1.5" height="1.5" rx="0.5" fill="#21918c"/>
+      <rect x="42.6" y="12.2" width="1.5" height="1.5" rx="0.5" fill="#5ec962"/>
+      <rect x="40.5" y="15.2" width="1.5" height="1.5" rx="0.5" fill="#21918c"/>
+      <rect x="42.8" y="18.0" width="1.5" height="1.5" rx="0.5" fill="#21918c"/>
+      <rect x="40.2" y="21.2" width="1.5" height="1.5" rx="0.5" fill="#5ec962"/>
+      <rect x="42.5" y="24.5" width="1.5" height="1.5" rx="0.5" fill="#21918c"/>
+      <rect x="40.4" y="27.8" width="1.5" height="1.5" rx="0.5" fill="#21918c"/>
+      <rect x="42.4" y="30.6" width="1.5" height="1.5" rx="0.5" fill="#5ec962"/>
+    </g>
+
+    <!-- [t] ("T" stop closure gap x=45.1..48.0 + sharp broadband release burst) -->
+    <line x1="49.0" y1="9.0" x2="49.0" y2="54.0" stroke="#21918c" stroke-width="3.2" stroke-linecap="round" opacity="0.55"/>
+    <line x1="49.0" y1="9.0" x2="49.0" y2="43.0" stroke="#fde725" stroke-width="1.5" stroke-linecap="round"/>
+
+    <!-- /i/ ("T" high-front vowel: low F1 300 Hz, high F2 2320 Hz + F3 3050 Hz) -->
+    <g stroke-linecap="round">
+      <line x1="50.8" y1="23.2" x2="57.2" y2="23.2" stroke="#21918c" stroke-width="3.0" opacity="0.55"/>
+      <line x1="50.8" y1="23.2" x2="57.2" y2="23.2" stroke="#5ec962" stroke-width="1.3" opacity="0.88"/>
+      <line x1="50.8" y1="27.8" x2="57.2" y2="27.8" stroke="#21918c" stroke-width="4.2" opacity="0.55"/>
+      <line x1="50.8" y1="27.8" x2="57.2" y2="27.8" stroke="#fde725" stroke-width="1.9"/>
+      <line x1="50.8" y1="50.0" x2="57.2" y2="50.0" stroke="#21918c" stroke-width="4.6" opacity="0.58"/>
+      <line x1="50.8" y1="50.0" x2="57.2" y2="50.0" stroke="#fde725" stroke-width="2.1"/>
+    </g>
+  </g>
+</svg>

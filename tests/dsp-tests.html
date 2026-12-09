@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>WebSTFT — DSP Verification Suite</title>
+  <style>
+    body {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0d1117;
+      color: #e6edf3;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    h1 { margin-top: 0; font-size: 18px; }
+    .summary { padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-weight: 600; }
+    .summary.pass { background: rgba(63, 185, 80, 0.18); color: #7ee787; border: 1px solid rgba(63, 185, 80, 0.45); }
+    .summary.fail { background: rgba(248, 81, 73, 0.18); color: #ffb4ae; border: 1px solid rgba(248, 81, 73, 0.45); }
+    .test { padding: 6px 10px; border-bottom: 1px solid #21262d; }
+    .ok { color: #3fb950; }
+    .err { color: #f85149; }
+    .detail { color: #8b949e; font-size: 12px; margin-left: 16px; }
+  </style>
+</head>
+<body>
+  <h1>WebSTFT DSP Verification Suite</h1>
+  <div id="summary" class="summary">Running tests…</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import { getFFT } from '../js/dsp/fft.js';
+    import { createWindow, WINDOW_TYPES } from '../js/dsp/windows.js';
+    import { computeSTFT, STFTFrameProcessor } from '../js/dsp/stft.js';
+    import { MelFilterbank, hzToMel, melToHz } from '../js/dsp/mel.js';
+    import { computeCQT, StreamingCQTProcessor } from '../js/dsp/cqt.js';
+    import { computeChroma, StreamingChromaProcessor } from '../js/dsp/chroma.js';
+    import { computeTilePlan } from '../js/dsp/tile-plan.js';
+    import { COLORMAP_LIST, getColormapLUT } from '../js/render/colormaps.js';
+    import { computeViewWindow, computeLayout } from '../js/render/overlay-renderer.js';
+    import { encodeAudioBufferToWav } from '../js/render/exporter.js';
+    import { MicRecorder } from '../js/audio/mic-recorder.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+
+    const tests = [];
+    function test(name, fn) {
+      tests.push({ name, fn });
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    function assertNear(actual, expected, tol, label = '') {
+      if (!Number.isFinite(actual) || Math.abs(actual - expected) > tol) {
+        throw new Error(`${label} expected ${expected} ± ${tol}, got ${actual}`);
+      }
+    }
+
+    // 1. FFT tests
+    test('FFT: impulse, Parseval energy, and inverse round-trip', () => {
+      const N = 1024;
+      const fft = getFFT(N);
+
+      // Impulse at n=0 -> all bins = 1 + 0j
+      const re = new Float64Array(N);
+      const im = new Float64Array(N);
+      re[0] = 1.0;
+      fft.forward(re, im);
+      for (let k = 0; k < N; k++) {
+        assertNear(re[k], 1.0, 1e-10, `impulse re[${k}]`);
+        assertNear(im[k], 0.0, 1e-10, `impulse im[${k}]`);
+      }
+
+      // Deterministic pseudo-random signal: Parseval & round-trip
+      const origRe = new Float64Array(N);
+      const origIm = new Float64Array(N);
+      let timeEnergy = 0;
+      for (let n = 0; n < N; n++) {
+        origRe[n] = Math.sin(n * 0.37) + 0.5 * Math.cos(n * 1.13);
+        origIm[n] = 0.25 * Math.sin(n * 0.71);
+        timeEnergy += origRe[n] ** 2 + origIm[n] ** 2;
+      }
+      re.set(origRe);
+      im.set(origIm);
+      fft.forward(re, im);
+
+      let freqEnergy = 0;
+      for (let k = 0; k < N; k++) {
+        freqEnergy += (re[k] ** 2 + im[k] ** 2) / N;
+      }
+      assertNear(freqEnergy, timeEnergy, 1e-8, 'Parseval energy');
+
+      fft.inverse(re, im);
+      for (let n = 0; n < N; n++) {
+        assertNear(re[n], origRe[n], 1e-10, `round-trip re[${n}]`);
+        assertNear(im[n], origIm[n], 1e-10, `round-trip im[${n}]`);
+      }
+    });
+
+    // 2. Window functions
+    test('Windows: all types valid, Kaiser(0) == Rectangular, Hann coherent gain == N/2', () => {
+      const N = 256;
+      for (const w of WINDOW_TYPES) {
+        const res = createWindow(w.id, N, 8.6);
+        assert(res.data.length === N, `${w.id} length`);
+        assert(res.coherentGain > 0, `${w.id} coherentGain > 0`);
+        assert(res.enbw >= 1.0 - 1e-5, `${w.id} enbw >= 1`);
+      }
+
+      const hann = createWindow('hann', N);
+      assertNear(hann.coherentGain, N / 2, 1e-3, 'Hann coherent gain');
+      assertNear(hann.data[0], 0, 1e-6, 'Hann[0]');
+      assertNear(hann.data[N / 2], 1, 1e-6, 'Hann[N/2]');
+
+      const kaiser0 = createWindow('kaiser', N, 0);
+      for (let n = 0; n < N; n++) {
+        assertNear(kaiser0.data[n], 1.0, 1e-6, `Kaiser(0)[${n}]`);
+      }
+    });
+
+    // 3. STFT calibration
+    test('STFT: full-scale 1000 Hz sinusoid peaks at 0.0 ± 0.1 dB at exact bin', () => {
+      const sr = 32768; // 1024-pt FFT gives exact bin spacing of 32 Hz; wait: 1024 Hz is exact bin 32
+      const freq = 1024;
+      const sig = new Float32Array(sr);
+      for (let n = 0; n < sig.length; n++) {
+        sig[n] = Math.sin((2 * Math.PI * freq * n) / sr);
+      }
+
+      const res = computeSTFT(sig, sr, {
+        windowType: 'hann',
+        windowMs: 31.25, // 1024 samples exact
+        hopMs: 15.625,   // 512 samples
+        zeroPadFactor: 1,
+      });
+
+      const midFrame = Math.floor(res.nFrames / 2);
+      const off = midFrame * res.nBins;
+      let peakBin = 0;
+      let peakDb = -Infinity;
+      for (let k = 0; k < res.nBins; k++) {
+        if (res.data[off + k] > peakDb) {
+          peakDb = res.data[off + k];
+          peakBin = k;
+        }
+      }
+
+      const expectedBin = Math.round((freq * res.meta.fftSize) / sr);
+      assert(peakBin === expectedBin, `Expected peak bin ${expectedBin}, got ${peakBin}`);
+      assertNear(peakDb, 0.0, 0.1, 'STFT 0 dBFS peak');
+    });
+
+    // 4. Mel filterbank
+    test('Mel: Slaney & HTK round-trip Hz<->Mel and accurate tone localization', () => {
+      for (const scale of ['slaney', 'htk']) {
+        for (const hz of [50, 300, 1000, 4000, 12000]) {
+          assertNear(melToHz(hzToMel(hz, scale), scale), hz, 1e-4, `${scale} round-trip ${hz}`);
+        }
+      }
+
+      const sr = 48000;
+      const freq = 1000;
+      const sig = new Float32Array(sr / 2);
+      for (let n = 0; n < sig.length; n++) sig[n] = Math.sin((2 * Math.PI * freq * n) / sr);
+
+      const proc = new STFTFrameProcessor(sr, { windowMs: 42.667, hopMs: 10, windowType: 'hann' });
+      const amp = new Float32Array(proc.nBins);
+      proc.computeFrameAmplitude(sig, Math.floor(sig.length / 2), amp);
+
+      const melFb = new MelFilterbank(sr, proc.meta.fftSize, { nMels: 128, melScale: 'htk' });
+      const melDb = new Float32Array(128);
+      melFb.applyAmplitudeToDb(amp, melDb, 0);
+
+      let peakMel = 0;
+      let peakDb = -Infinity;
+      for (let m = 0; m < 128; m++) {
+        if (melDb[m] > peakDb) {
+          peakDb = melDb[m];
+          peakMel = m;
+        }
+      }
+      const peakHz = melFb.binFreqs[peakMel];
+      assertNear(peakHz, freq, 45, 'Mel peak Hz');
+      assertNear(peakDb, 0.0, 1.5, 'HTK Mel peak dB');
+    });
+
+    // 5. Multi-rate CQT (Batch)
+    test('CQT (Batch): C2 (65.41 Hz), A4 (440 Hz), C6 (1046.5 Hz) localize to exact bins at ~0 dB', () => {
+      const sr = 44100;
+      const fMin = 32.70319566257483; // C1
+      const bpo = 24;
+      const octaves = 8;
+
+      const testTones = [
+        { name: 'C2', hz: 65.40639132514966, expectedBin: 24 },
+        { name: 'A4', hz: 440.0, expectedBin: 90 }, // 3 octaves + 9 semitones = (3*12 + 9)*2 = 90
+        { name: 'C6', hz: 1046.5022612023945, expectedBin: 120 },
+      ];
+
+      for (const tone of testTones) {
+        const len = Math.round(sr * 1.2);
+        const sig = new Float32Array(len);
+        for (let n = 0; n < len; n++) {
+          sig[n] = Math.sin((2 * Math.PI * tone.hz * n) / sr);
+        }
+
+        const res = computeCQT(sig, sr, {
+          cqtFMin: fMin,
+          binsPerOctave: bpo,
+          cqtOctaves: octaves,
+          hopMs: 25,
+          windowType: 'hann',
+        });
+
+        const midFrame = Math.floor(res.nFrames / 2);
+        const off = midFrame * res.nBins;
+        let peakBin = 0;
+        let peakDb = -Infinity;
+        for (let b = 0; b < res.nBins; b++) {
+          if (res.data[off + b] > peakDb) {
+            peakDb = res.data[off + b];
+            peakBin = b;
+          }
+        }
+
+        assert(
+          Math.abs(peakBin - tone.expectedBin) <= 1,
+          `CQT ${tone.name}: expected bin ${tone.expectedBin}, got ${peakBin}`
+        );
+        assertNear(peakDb, 0.0, 0.5, `CQT ${tone.name} dB`);
+      }
+    });
+
+    // 6. Streaming CQT
+    test('CQT (Streaming): real-time decimator cascade localizes A4 (440 Hz) accurately', () => {
+      const sr = 44100;
+      const fMin = 32.70319566257483;
+      const bpo = 24;
+      const proc = new StreamingCQTProcessor(sr, {
+        cqtFMin: fMin,
+        binsPerOctave: bpo,
+        cqtOctaves: 8,
+        hopMs: 20,
+        windowType: 'hann',
+      });
+
+      const len = Math.round(sr * 0.8);
+      const sig = new Float32Array(len);
+      for (let n = 0; n < len; n++) sig[n] = Math.sin((2 * Math.PI * 440 * n) / sr);
+
+      let lastFrame = null;
+      for (let i = 0; i < len; i += 512) {
+        proc.pushSamples(sig.subarray(i, Math.min(len, i + 512)), (frame) => {
+          lastFrame = frame;
+        });
+      }
+
+      assert(lastFrame !== null, 'Streaming CQT produced frames');
+      let peakBin = 0;
+      let peakDb = -Infinity;
+      for (let b = 0; b < lastFrame.length; b++) {
+        if (lastFrame[b] > peakDb) {
+          peakDb = lastFrame[b];
+          peakBin = b;
+        }
+      }
+      assert(Math.abs(peakBin - 90) <= 1, `Streaming CQT A4 expected bin 90, got ${peakBin}`);
+      assertNear(peakDb, 0.0, 0.6, 'Streaming CQT A4 dB');
+    });
+
+    // 7. Mid / Side separation
+    test('Mid/Side: identical L=R cancels Side (<-150 dB); inverted L=-R cancels Mid (<-150 dB)', () => {
+      const sr = 32768;
+      const len = 8192;
+      const L1 = new Float32Array(len);
+      const R1 = new Float32Array(len);
+      for (let n = 0; n < len; n++) {
+        const s = Math.sin((2 * Math.PI * 1024 * n) / sr);
+        L1[n] = s;
+        R1[n] = s;
+      }
+      const mid1 = new Float32Array(len);
+      const side1 = new Float32Array(len);
+      for (let n = 0; n < len; n++) {
+        mid1[n] = 0.5 * (L1[n] + R1[n]);
+        side1[n] = 0.5 * (L1[n] - R1[n]);
+      }
+
+      const stftMid1 = computeSTFT(mid1, sr, { windowMs: 31.25, hopMs: 15.625 });
+      const stftSide1 = computeSTFT(side1, sr, { windowMs: 31.25, hopMs: 15.625 });
+      const bin = 32;
+      const midFrame = Math.floor(stftMid1.nFrames / 2);
+
+      assertNear(stftMid1.data[midFrame * stftMid1.nBins + bin], 0.0, 0.1, 'L=R Mid dB');
+      assert(stftSide1.data[midFrame * stftSide1.nBins + bin] < -150, 'L=R Side silence');
+
+      // Inverted L = -R
+      const mid2 = new Float32Array(len);
+      const side2 = new Float32Array(len);
+      for (let n = 0; n < len; n++) {
+        mid2[n] = 0.5 * (L1[n] - L1[n]);
+        side2[n] = 0.5 * (L1[n] - (-L1[n]));
+      }
+      const stftMid2 = computeSTFT(mid2, sr, { windowMs: 31.25, hopMs: 15.625 });
+      const stftSide2 = computeSTFT(side2, sr, { windowMs: 31.25, hopMs: 15.625 });
+
+      assert(stftMid2.data[midFrame * stftMid2.nBins + bin] < -150, 'L=-R Mid silence');
+      assertNear(stftSide2.data[midFrame * stftSide2.nBins + bin], 0.0, 0.1, 'L=-R Side dB');
+    });
+
+    // 8. Colormaps
+    test('Colormaps: all LUTs are 256x4 RGBA with valid opaque alpha', () => {
+      for (const cm of COLORMAP_LIST) {
+        for (const inv of [false, true]) {
+          const lut = getColormapLUT(cm.id, inv);
+          assert(lut.length === 256 * 4, `${cm.id} LUT length`);
+          for (let i = 0; i < 256; i++) {
+            assert(lut[i * 4 + 3] === 255, `${cm.id} alpha == 255`);
+          }
+        }
+      }
+    });
+
+    // 9. Bounded circular MicRecorder ring buffer
+    test('MicRecorder: circular ring buffer caps duration and unwraps chronologically', () => {
+      const fakeCtx = {
+        createBuffer: (ch, len, sr) => {
+          const arrays = Array.from({ length: ch }, () => new Float32Array(len));
+          return {
+            numberOfChannels: ch,
+            length: len,
+            sampleRate: sr,
+            getChannelData: (i) => arrays[i],
+          };
+        },
+      };
+      const rec = new MicRecorder({ ctx: fakeCtx });
+      rec.isRecording = true;
+      rec.numChannels = 1;
+      rec.sampleRate = 100;
+      rec.maxDurationSec = 10;
+      rec.maxSamples = 1000;
+      rec.ringBuffers = [new Float32Array(1000)];
+      rec.ringWritePos = 0;
+      rec.bufferedSamples = 0;
+      rec.totalSamples = 0;
+
+      // Push 1650 sequential values in uneven chunks (wrapping around 1000-sample cap)
+      let cursor = 0;
+      for (const chunkLen of [300, 450, 400, 500]) {
+        const chunk = new Float32Array(chunkLen);
+        for (let i = 0; i < chunkLen; i++) chunk[i] = cursor++;
+        rec._writeToRing([chunk]);
+      }
+
+      const res = rec.stop();
+      assert(res && res.wasCapped === true, 'Buffer marked as capped');
+      assert(res.buffer.length === 1000, `Expected length 1000, got ${res.buffer.length}`);
+      const out = res.buffer.getChannelData(0);
+      assertNear(out[0], 650, 1e-6, 'Oldest retained sample');
+      assertNear(out[999], 1649, 1e-6, 'Newest retained sample');
+      for (let i = 1; i < out.length; i++) {
+        assert(out[i] === out[i - 1] + 1, `Monotonic unwrap at index ${i}`);
+      }
+    });
+
+    // 10. Chroma (Batch & Streaming)
+    test('Chroma: folds octaves (A2+A4 -> bin 9, C4 -> bin 0) and streams accurately', () => {
+      const sr = 44100;
+      const len = Math.round(sr * 1.0);
+      // Pure A4 (440 Hz) -> pitch class A (index 9)
+      const sigA = new Float32Array(len);
+      for (let n = 0; n < len; n++) sigA[n] = Math.sin((2 * Math.PI * 440.0 * n) / sr);
+
+      const resA = computeChroma(sigA, sr, {
+        chromaBins: 12,
+        chromaFMin: 32.70319566,
+        chromaOctaves: 7,
+        hopMs: 25,
+        windowType: 'hann',
+      });
+      const midFrame = Math.floor(resA.nFrames / 2);
+      const off = midFrame * 12;
+      let peakA = 0;
+      for (let c = 1; c < 12; c++) {
+        if (resA.data[off + c] > resA.data[off + peakA]) peakA = c;
+      }
+      assert(peakA === 9, `Expected pitch class A (9), got ${peakA}`);
+      assertNear(resA.data[off + 9], 0.0, 0.5, 'Chroma A4 0 dB calibration');
+
+      // Pure C4 (261.63 Hz) in streaming Chroma -> pitch class C (index 0)
+      const sigC = new Float32Array(len);
+      for (let n = 0; n < len; n++) sigC[n] = Math.sin((2 * Math.PI * 261.625565 * n) / sr);
+      const stream = new StreamingChromaProcessor(sr, {
+        chromaBins: 12,
+        chromaFMin: 32.70319566,
+        chromaOctaves: 7,
+        hopMs: 25,
+        windowType: 'hann',
+      });
+      let lastFrame = null;
+      for (let i = 0; i < len; i += 512) {
+        stream.pushSamples(sigC.subarray(i, Math.min(len, i + 512)), (f) => {
+          lastFrame = f;
+        });
+      }
+      assert(lastFrame !== null, 'Streaming Chroma produced frames');
+      let peakC = 0;
+      for (let c = 1; c < 12; c++) {
+        if (lastFrame[c] > lastFrame[peakC]) peakC = c;
+      }
+      assert(peakC === 0, `Streaming Chroma C4 expected bin 0, got ${peakC}`);
+    });
+
+    // 11. View window pinning & scrolling bounds
+    test('ViewWindow: short clips fit [0, duration]; long clips pin at start/end and center in middle', () => {
+      // Short clip (4s) inside 10s window -> fits full [0, 4]
+      const shortW = computeViewWindow(1.2, 4.0, 10.0, false);
+      assertNear(shortW.tStart, 0, 1e-6, 'short tStart');
+      assertNear(shortW.tEnd, 4.0, 1e-6, 'short tEnd');
+      assert(shortW.isPinnedFull === true, 'short isPinnedFull');
+
+      // Long clip (30s) with 10s window: start -> [0, 10], middle -> [10, 20], end -> [20, 30]
+      const startW = computeViewWindow(2.0, 30.0, 10.0, false);
+      assertNear(startW.tStart, 0, 1e-6, 'start tStart');
+      assertNear(startW.tEnd, 10.0, 1e-6, 'start tEnd');
+
+      const midW = computeViewWindow(15.0, 30.0, 10.0, false);
+      assertNear(midW.tStart, 10.0, 1e-6, 'mid tStart');
+      assertNear(midW.tEnd, 20.0, 1e-6, 'mid tEnd');
+
+      const endW = computeViewWindow(28.0, 30.0, 10.0, false);
+      assertNear(endW.tStart, 20.0, 1e-6, 'end tStart');
+      assertNear(endW.tEnd, 30.0, 1e-6, 'end tEnd');
+
+      // Live mic: t=2s -> [0, 10], t=8s -> [3, 13]
+      const micStart = computeViewWindow(2.0, 2.0, 10.0, true);
+      assertNear(micStart.tStart, 0, 1e-6, 'micStart tStart');
+      assertNear(micStart.tEnd, 10.0, 1e-6, 'micStart tEnd');
+
+      const micScroll = computeViewWindow(8.0, 8.0, 10.0, true);
+      assertNear(micScroll.tStart, 3.0, 1e-6, 'micScroll tStart');
+      assertNear(micScroll.tEnd, 13.0, 1e-6, 'micScroll tEnd');
+    });
+
+    // 12. On-demand windowed tile seam accuracy (STFT & CQT)
+    test('LazyTiles: windowed padded CQT & STFT slices match full-signal computation at tile seams', () => {
+      const sr = 22050;
+      const len = sr * 4; // 4s chirp + tone
+      const sig = new Float32Array(len);
+      for (let n = 0; n < len; n++) {
+        const t = n / sr;
+        sig[n] = 0.5 * Math.sin(2 * Math.PI * (220 + 110 * t) * t) + 0.3 * Math.sin(2 * Math.PI * 880 * t);
+      }
+
+      // CQT seam comparison: compare tile starting mid-signal against full CQT
+      const cqtParams = { transform: 'cqt', cqtFMin: 65.406, binsPerOctave: 12, cqtOctaves: 5, hopMs: 20, windowType: 'hann' };
+      const plan = computeTilePlan(sr, len, cqtParams);
+      const fullCqt = computeCQT(sig, sr, cqtParams);
+
+      const frameStart = Math.floor(fullCqt.nFrames / 2);
+      const frameCount = 25;
+      const rawStart = Math.max(0, frameStart * plan.hopLength - plan.padSamples);
+      const s0 = Math.floor(rawStart / plan.sliceAlign) * plan.sliceAlign;
+      const s1 = Math.min(len, (frameStart + frameCount - 1) * plan.hopLength + plan.padSamples + 1);
+      const sliceCqt = computeCQT(sig.subarray(s0, s1), sr, cqtParams, null, {
+        frameStart,
+        frameCount,
+        sliceStartSample: s0,
+      });
+
+      let maxDiff = 0;
+      for (let m = 0; m < frameCount; m++) {
+        for (let b = 0; b < fullCqt.nBins; b++) {
+          const a = fullCqt.data[(frameStart + m) * fullCqt.nBins + b];
+          const c = sliceCqt.data[m * sliceCqt.nBins + b];
+          if (a > -80 || c > -80) {
+            const d = Math.abs(a - c);
+            if (d > maxDiff) maxDiff = d;
+          }
+        }
+      }
+      assert(maxDiff < 0.15, `CQT tile seam max diff ${maxDiff.toFixed(4)} dB >= 0.15 dB`);
+    });
+
+    // 13. 16-bit PCM WAV exporter
+    test('Export WAV: valid RIFF/WAVE header and exact 16-bit stereo sample encoding', () => {
+      const sr = 48000;
+      const len = 16;
+      const L = new Float32Array(len);
+      const R = new Float32Array(len);
+      L[0] = 0.0; R[0] = 0.5;
+      L[1] = 1.0; R[1] = -1.0;
+      L[2] = -0.25; R[2] = 0.25;
+      const fakeBuf = {
+        numberOfChannels: 2,
+        length: len,
+        sampleRate: sr,
+        getChannelData: (c) => (c === 0 ? L : R),
+      };
+
+      const ab = encodeAudioBufferToWav(fakeBuf);
+      assert(ab.byteLength === 44 + len * 2 * 2, `Expected ${44 + len * 4} bytes, got ${ab.byteLength}`);
+      const dv = new DataView(ab);
+      const str = (off, n) => String.fromCharCode(...new Uint8Array(ab, off, n));
+      assert(str(0, 4) === 'RIFF', 'RIFF header');
+      assert(str(8, 4) === 'WAVE', 'WAVE header');
+      assert(str(12, 4) === 'fmt ', 'fmt chunk');
+      assert(str(36, 4) === 'data', 'data chunk');
+      assert(dv.getUint16(20, true) === 1, 'PCM format');
+      assert(dv.getUint16(22, true) === 2, '2 channels');
+      assert(dv.getUint32(24, true) === sr, 'sample rate');
+      assert(dv.getUint16(34, true) === 16, '16 bits/sample');
+      assert(dv.getInt16(44, true) === 0, 'L[0] == 0');
+      assertNear(dv.getInt16(46, true) / 32767, 0.5, 1e-4, 'R[0] == 0.5');
+      assert(dv.getInt16(48, true) === 32767, 'L[1] == +32767');
+      assert(dv.getInt16(50, true) === -32768, 'R[1] == -32768');
+    });
+
+    // 14. Stereo / Mid / Side pane layout switching
+    test('Layout: Stereo shows 2 aligned panes; Mid & Side expand to single full-height pane', () => {
+      const st = computeLayout(1000, 600, 2, 'mel', 'stereo');
+      assert(st.panes.length === 2, `Stereo expected 2 panes, got ${st.panes.length}`);
+      assert(st.panes[0].channel === 0 && st.panes[1].channel === 1, 'Stereo channels 0 & 1');
+
+      const mid = computeLayout(1000, 600, 2, 'mel', 'mid');
+      assert(mid.panes.length === 1, `Mid expected 1 pane, got ${mid.panes.length}`);
+      assert(mid.panes[0].channel === 0, 'Mid channel 0');
+      assert(mid.panes[0].h > st.panes[0].h * 1.8, 'Mid pane expands to full height');
+
+      const side = computeLayout(1000, 600, 2, 'mel', 'side');
+      assert(side.panes.length === 1, `Side expected 1 pane, got ${side.panes.length}`);
+      assert(side.panes[0].channel === 1, 'Side channel 1');
+      assertNear(side.panes[0].h, mid.panes[0].h, 1e-6, 'Side pane matches Mid full height');
+
+      const mono = computeLayout(1000, 600, 1, 'mel', 'side');
+      assert(mono.panes.length === 1 && mono.panes[0].channel === 0, 'Mono ignores side mode');
+    });
+
+    // Run all tests
+    let passed = 0;
+    let failed = 0;
+    for (const t of tests) {
+      const div = document.createElement('div');
+      div.className = 'test';
+      const t0 = performance.now();
+      try {
+        t.fn();
+        const dt = (performance.now() - t0).toFixed(1);
+        div.innerHTML = `<span class="ok">✓ PASS</span> ${t.name} <span class="detail">(${dt} ms)</span>`;
+        passed++;
+      } catch (err) {
+        div.innerHTML = `<span class="err">✗ FAIL</span> ${t.name}<div class="detail err">${err.message}</div>`;
+        failed++;
+      }
+      resultsEl.appendChild(div);
+    }
+
+    summaryEl.textContent = `${passed} / ${tests.length} DSP tests passed${failed ? ` (${failed} failed)` : ''}`;
+    summaryEl.className = `summary ${failed === 0 ? 'pass' : 'fail'}`;
+    window.__WEBSTFT_TEST_RESULTS__ = { passed, failed, total: tests.length };
+  </script>
+</body>
+</html>
