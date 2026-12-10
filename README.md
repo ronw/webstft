@@ -23,6 +23,8 @@ Live app: **https://ronw.github.io/webstft/**
   - Click-to-seek, drag-to-scrub, scroll/pinch time-window zoom (`0.5s`–`60s`), synchronized crosshair readout (time, frequency, musical note + cents, exact Mid/Side dB).
   - Editable playback speed (`0.05×`–`16×`, supports decimals and fractions like `3/2`) and loop toggle.
   - **Export ▾**: composite HiDPI `.png` spectrogram (with DSP metadata banner) and 16-bit PCM `.wav` audio.
+- **Installable Offline PWA**
+  - Installable on Android Chrome and desktop Chrome (`manifest.webmanifest` + offline Service Worker `sw.js`) for fully offline microphone and local-file analysis, with an optional **Lock Landscape** toggle in the Controls panel on supported mobile devices.
 
 ## Keyboard Shortcuts
 

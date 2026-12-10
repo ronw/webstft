@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#161b22" />
   <meta name="description" content="Interactive client-side time-frequency spectrogram analyzer supporting Linear STFT, Log-Frequency, Mel, Constant-Q, and Chroma with aligned Stereo Mid/Side analysis and live microphone capture." />
   <title>WebSTFT — Interactive Audio Spectrogram Analyzer</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -451,6 +454,10 @@
                 <span>Smooth</span>
               </label>
             </div>
+            <label id="wrap-lock-landscape" class="inline-check" hidden title="Lock installed app to landscape orientation">
+              <input id="ctrl-lock-landscape" type="checkbox" />
+              <span>Lock Landscape</span>
+            </label>
           </div>
         </div>
       </aside>

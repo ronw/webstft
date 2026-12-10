@@ -843,3 +843,58 @@ if (initialUrl) {
   // Keep Mic as the default tab without auto-starting capture until user clicks Listen
   transport.setActiveSourceTab('mic');
 }
+
+// PWA Service Worker registration (enables offline standalone install on Android & desktop Chrome)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  });
+}
+
+// Selectable Landscape Orientation Lock (for installed Android PWA / supported mobile browsers)
+(function initOrientationLock() {
+  const wrap = document.getElementById('wrap-lock-landscape');
+  const checkbox = document.getElementById('ctrl-lock-landscape');
+  if (!wrap || !checkbox) return;
+
+  const canLock = Boolean(window.screen?.orientation && typeof window.screen.orientation.lock === 'function');
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isCoarse = window.matchMedia('(pointer: coarse)').matches;
+
+  // Show on mobile/touch devices or installed standalone PWAs that expose Screen Orientation lock
+  if (!canLock || (!isStandalone && !isCoarse)) return;
+
+  const STORAGE_KEY = 'webstft.lockLandscape';
+  wrap.hidden = false;
+
+  const applyLock = async (enable, { silent = false } = {}) => {
+    try {
+      if (enable) {
+        await window.screen.orientation.lock('landscape');
+        localStorage.setItem(STORAGE_KEY, '1');
+        checkbox.checked = true;
+      } else {
+        window.screen.orientation.unlock();
+        localStorage.setItem(STORAGE_KEY, '0');
+        checkbox.checked = false;
+      }
+    } catch {
+      checkbox.checked = false;
+      localStorage.setItem(STORAGE_KEY, '0');
+      if (!silent) {
+        transport.setStatus('Install WebSTFT as an app (Add to Home screen) to lock landscape orientation.', 'info');
+      }
+    }
+  };
+
+  checkbox.addEventListener('change', () => {
+    applyLock(checkbox.checked);
+  });
+
+  // Restore saved preference automatically when launched as an installed PWA
+  if (isStandalone && localStorage.getItem(STORAGE_KEY) === '1') {
+    checkbox.checked = true;
+    applyLock(true, { silent: true });
+  }
+})();
