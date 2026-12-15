@@ -151,10 +151,10 @@
       assertNear(peakDb, 0.0, 0.1, 'STFT 0 dBFS peak');
     });
 
-    // 4. Mel filterbank
-    test('Mel: Slaney & HTK round-trip Hz<->Mel and accurate tone localization', () => {
-      for (const scale of ['slaney', 'htk']) {
-        for (const hz of [50, 300, 1000, 4000, 12000]) {
+    // 4. Auditory filterbank (Slaney, HTK, ERB, Bark)
+    test('Mel / ERB / Bark: round-trip Hz<->scale and accurate tone localization', () => {
+      for (const scale of ['slaney', 'htk', 'erb', 'bark']) {
+        for (const hz of [0, 50, 300, 1000, 4000, 12000]) {
           assertNear(melToHz(hzToMel(hz, scale), scale), hz, 1e-4, `${scale} round-trip ${hz}`);
         }
       }
@@ -168,21 +168,24 @@
       const amp = new Float32Array(proc.nBins);
       proc.computeFrameAmplitude(sig, Math.floor(sig.length / 2), amp);
 
-      const melFb = new MelFilterbank(sr, proc.meta.fftSize, { nMels: 128, melScale: 'htk' });
-      const melDb = new Float32Array(128);
-      melFb.applyAmplitudeToDb(amp, melDb, 0);
+      for (const scale of ['htk', 'erb', 'bark']) {
+        const fb = new MelFilterbank(sr, proc.meta.fftSize, { nMels: 128, melScale: scale });
+        const db = new Float32Array(128);
+        fb.applyAmplitudeToDb(amp, db, 0);
 
-      let peakMel = 0;
-      let peakDb = -Infinity;
-      for (let m = 0; m < 128; m++) {
-        if (melDb[m] > peakDb) {
-          peakDb = melDb[m];
-          peakMel = m;
+        let peakBand = 0;
+        let peakDb = -Infinity;
+        for (let m = 0; m < 128; m++) {
+          if (db[m] > peakDb) {
+            peakDb = db[m];
+            peakBand = m;
+          }
+        }
+        assertNear(fb.binFreqs[peakBand], freq, 45, `${scale} peak Hz`);
+        if (scale === 'htk') {
+          assertNear(peakDb, 0.0, 1.5, 'HTK Mel peak dB');
         }
       }
-      const peakHz = melFb.binFreqs[peakMel];
-      assertNear(peakHz, freq, 45, 'Mel peak Hz');
-      assertNear(peakDb, 0.0, 1.5, 'HTK Mel peak dB');
     });
 
     // 5. Multi-rate CQT (Batch)

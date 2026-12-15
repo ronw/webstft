@@ -1,7 +1,10 @@
 /**
- * Mel Filterbank construction and Mel-spectrogram projection.
- * Supports both Slaney (librosa default, piecewise linear/log with area normalization)
- * and HTK (2595 * log10(1 + f / 700) with unit-peak triangular filters).
+ * Auditory Filterbank construction and projection (Mel, ERB, Bark).
+ * Supports:
+ * - Slaney Mel (librosa default, piecewise linear/log with area normalization)
+ * - HTK Mel (2595 * log10(1 + f / 700) with unit-peak triangular filters)
+ * - ERB-rate (Glasberg & Moore 1990: 21.4 * log10(1 + 0.00437 * f), area normalized)
+ * - Bark (Traunmüller 1990: 26.81 * f / (1960 + f) - 0.53, area normalized)
  */
 
 import { DB_FLOOR } from './stft.js';
@@ -16,9 +19,17 @@ const SLANEY_MIN_LOG_HZ = 1000.0;
 const SLANEY_MIN_LOG_MEL = (SLANEY_MIN_LOG_HZ - SLANEY_F_MIN) / SLANEY_F_SP;
 const SLANEY_LOGSTEP = Math.log(6.4) / 27.0;
 
+const VALID_SCALES = new Set(['slaney', 'htk', 'erb', 'bark']);
+
 export function hzToMel(hz, scale = 'slaney') {
   if (scale === 'htk') {
     return 2595.0 * Math.log10(1.0 + hz / 700.0);
+  }
+  if (scale === 'erb') {
+    return 21.4 * Math.log10(1.0 + 0.00437 * hz);
+  }
+  if (scale === 'bark') {
+    return (26.81 * hz) / (1960.0 + hz) - 0.53;
   }
   if (hz >= SLANEY_MIN_LOG_HZ) {
     return SLANEY_MIN_LOG_MEL + Math.log(hz / SLANEY_MIN_LOG_HZ) / SLANEY_LOGSTEP;
@@ -29,6 +40,13 @@ export function hzToMel(hz, scale = 'slaney') {
 export function melToHz(mel, scale = 'slaney') {
   if (scale === 'htk') {
     return 700.0 * (Math.pow(10.0, mel / 2595.0) - 1.0);
+  }
+  if (scale === 'erb') {
+    return (Math.pow(10.0, mel / 21.4) - 1.0) / 0.00437;
+  }
+  if (scale === 'bark') {
+    const z = mel + 0.53;
+    return (1960.0 * z) / Math.max(1e-6, 26.81 - z);
   }
   if (mel >= SLANEY_MIN_LOG_MEL) {
     return SLANEY_MIN_LOG_HZ * Math.exp(SLANEY_LOGSTEP * (mel - SLANEY_MIN_LOG_MEL));
@@ -57,7 +75,7 @@ export class MelFilterbank {
       fMin + 10,
       Math.min(nyquist, Number(options.fMax) > 0 ? Number(options.fMax) : nyquist)
     );
-    const melScale = options.melScale === 'htk' ? 'htk' : 'slaney';
+    const melScale = VALID_SCALES.has(options.melScale) ? options.melScale : 'slaney';
 
     this.sampleRate = sampleRate;
     this.fftSize = fftSize;
@@ -130,11 +148,10 @@ export class MelFilterbank {
         }
       }
 
-      // Slaney area normalization: multiply 2/(fRight-fLeft) by df (≈ 1/weightSum)
-      // so constant PSD white noise produces flat dB across Mel bands while remaining
-      // calibrated in the same [-100, 0] dB display range.
+      // Area normalization for Slaney, ERB, and Bark (so constant PSD white noise
+      // produces flat dB across bands while staying in the [-100, 0] dB range).
       // HTK preserves unit-peak triangular filters (weight peak = 1.0).
-      if (melScale === 'slaney' && weightSum > 0) {
+      if (melScale !== 'htk' && weightSum > 0) {
         const invSum = 1.0 / weightSum;
         for (let i = 0; i < weights.length; i++) {
           weights[i] *= invSum;

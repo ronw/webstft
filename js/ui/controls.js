@@ -447,7 +447,8 @@ export class ControlsController {
       el.textContent = `${srKhz} kHz · Q=${qStr} · ${meta.nBins} bins (${meta.octaves} oct) · hop ${meta.hopLength} smp${timeStr}${tileStr}`;
     } else if (meta.transform === 'mel') {
       const df = (meta.sampleRate / meta.fftSize).toFixed(1);
-      el.textContent = `${srKhz} kHz · win ${meta.winLength} · Nfft ${meta.fftSize} (Δf ${df} Hz) · ${meta.nMels} mels${timeStr}${tileStr}`;
+      const unit = meta.melScale === 'erb' ? 'ERB' : meta.melScale === 'bark' ? 'Bark' : 'mels';
+      el.textContent = `${srKhz} kHz · win ${meta.winLength} · Nfft ${meta.fftSize} (Δf ${df} Hz) · ${meta.nMels} ${unit}${timeStr}${tileStr}`;
     } else {
       const df = (meta.sampleRate / meta.fftSize).toFixed(1);
       el.textContent = `${srKhz} kHz · win ${meta.winLength} · hop ${meta.hopLength} · Nfft ${meta.fftSize} (Δf ${df} Hz)${timeStr}${tileStr}`;

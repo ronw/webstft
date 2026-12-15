@@ -65,7 +65,7 @@ export function exportSpectrogramPNG({ glCanvas, overlayCanvas, state, meta, sou
   const transformLabels = {
     linear: 'Linear STFT',
     log: 'Log-Freq STFT',
-    mel: `Mel (${state.nMels} bands, ${state.melScale})`,
+    mel: `${state.melScale === 'erb' ? 'ERB' : state.melScale === 'bark' ? 'Bark' : 'Mel'} (${state.nMels} bands${state.melScale === 'slaney' || state.melScale === 'htk' ? `, ${state.melScale}` : ''})`,
     cqt: `Constant-Q (${state.binsPerOctave} bpo, ${meta?.octaves || state.cqtOctaves} oct)`,
     chroma: `Chroma (${state.chromaBins} bins, ${meta?.octaves || state.chromaOctaves} oct${state.chromaNormalize ? ', norm' : ''})`,
   };
