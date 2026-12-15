@@ -24,7 +24,7 @@ Live app: **https://ronw.github.io/webstft/**
   - Editable playback speed (`0.05×`–`16×`, supports decimals and fractions like `3/2`) and loop toggle.
   - **Export ▾**: composite HiDPI `.png` spectrogram (with DSP metadata banner) and 16-bit PCM `.wav` audio.
 - **Installable Offline PWA**
-  - Installable on Android Chrome and desktop Chrome (`manifest.webmanifest` + offline Service Worker `sw.js`) for fully offline microphone and local-file analysis, with an optional **Lock Landscape** toggle in the Controls panel on supported mobile devices.
+  - Installable on Android Chrome and desktop Chrome (`manifest.webmanifest` + offline Service Worker `sw.js`) for fully offline microphone and local-file analysis (launches in landscape on Android).
 
 ## Keyboard Shortcuts
 
