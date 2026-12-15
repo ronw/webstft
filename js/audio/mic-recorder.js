@@ -39,13 +39,13 @@ export class MicRecorder {
    * Start microphone capture.
    * @param {object} [options]
    * @param {boolean} [options.rawAudio=true] Disable browser EC/NS/AGC processing
-   * @param {boolean} [options.preferStereo=false] Request 2-channel stereo capture
+   * @param {boolean} [options.preferStereo=true] Request 2-channel stereo capture
    * @param {number} [options.maxDurationSec=60] Rolling retention cap in seconds
    * @param {boolean} [options.autoStart=false] Do not block on AudioContext.resume() if called before user gesture
    */
   async start({
     rawAudio = true,
-    preferStereo = false,
+    preferStereo = true,
     maxDurationSec = DEFAULT_MAX_RECORDING_SEC,
     autoStart = false,
   } = {}) {
