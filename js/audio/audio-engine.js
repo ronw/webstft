@@ -19,7 +19,8 @@ export class AudioEngine {
     this.isPlaying = false;
     this.playbackRate = 1.0;
     this.loop = false;
-    this.monitorMode = 'stereo'; // 'stereo' | 'mid' | 'side'
+    this.stereoMode = 'ms'; // 'ms' | 'lr'
+    this.monitorMode = 'stereo'; // 'stereo' | 'mid' | 'side' | 'left' | 'right'
 
     // Playhead tracking
     this._playStartCtxTime = 0;
@@ -117,10 +118,22 @@ export class AudioEngine {
   }
 
   /**
-   * Switch playback monitoring between 'stereo', 'mid', and 'side' seamlessly.
+   * Switch stereo analysis representation between 'ms' (Mid/Side) and 'lr' (Left/Right).
+   */
+  setStereoMode(mode) {
+    if (mode !== 'ms' && mode !== 'lr') return;
+    if (this.stereoMode === mode) return;
+    this.stereoMode = mode;
+    if (this.audioBuffer) {
+      this._extractAnalysisChannels();
+    }
+  }
+
+  /**
+   * Switch playback monitoring between 'stereo', 'mid', 'side', 'left', and 'right' seamlessly.
    */
   setMonitorMode(mode) {
-    if (mode !== 'stereo' && mode !== 'mid' && mode !== 'side') return;
+    if (!['stereo', 'mid', 'side', 'left', 'right'].includes(mode)) return;
     this.monitorMode = mode;
     if (this._graphReady) {
       this._applyMonitorGains(false);
@@ -134,6 +147,10 @@ export class AudioEngine {
       ll = 0.5; rl = 0.5; lr = 0.5; rr = 0.5;
     } else if (this.monitorMode === 'side') {
       ll = 0.5; rl = -0.5; lr = 0.5; rr = -0.5;
+    } else if (this.monitorMode === 'left') {
+      ll = 1; rl = 0; lr = 0; rr = 0;
+    } else if (this.monitorMode === 'right') {
+      ll = 0; rl = 0; lr = 0; rr = 1;
     }
 
     const now = this.ctx.currentTime;
@@ -217,7 +234,7 @@ export class AudioEngine {
 
   /**
    * Load an existing AudioBuffer (from file, URL, mic stop, or synthetic test signal),
-   * extracting Mono or Mid/Side Float32Arrays.
+   * extracting Mono, Mid/Side, or Left/Right Float32Arrays.
    */
   loadFromAudioBuffer(audioBuffer, label = 'Audio') {
     this.stop();
@@ -225,26 +242,7 @@ export class AudioEngine {
     this.sourceLabel = label;
     this._pausedAt = 0;
 
-    const nCh = audioBuffer.numberOfChannels;
-    const len = audioBuffer.length;
-
-    if (nCh >= 2) {
-      this.isStereo = true;
-      const left = audioBuffer.getChannelData(0);
-      const right = audioBuffer.getChannelData(1);
-      const mid = new Float32Array(len);
-      const side = new Float32Array(len);
-      for (let i = 0; i < len; i++) {
-        const l = left[i];
-        const r = right[i];
-        mid[i] = 0.5 * (l + r);
-        side[i] = 0.5 * (l - r);
-      }
-      this.analysisChannels = [mid, side];
-    } else {
-      this.isStereo = false;
-      this.analysisChannels = [new Float32Array(audioBuffer.getChannelData(0))];
-    }
+    this._extractAnalysisChannels();
 
     return {
       sampleRate: audioBuffer.sampleRate,
@@ -254,6 +252,38 @@ export class AudioEngine {
       isStereo: this.isStereo,
       label: this.sourceLabel,
     };
+  }
+
+  _extractAnalysisChannels() {
+    if (!this.audioBuffer) {
+      this.analysisChannels = [];
+      this.isStereo = false;
+      return;
+    }
+    const nCh = this.audioBuffer.numberOfChannels;
+    const len = this.audioBuffer.length;
+
+    if (nCh >= 2) {
+      this.isStereo = true;
+      const left = this.audioBuffer.getChannelData(0);
+      const right = this.audioBuffer.getChannelData(1);
+      if (this.stereoMode === 'lr') {
+        this.analysisChannels = [left, right];
+      } else {
+        const mid = new Float32Array(len);
+        const side = new Float32Array(len);
+        for (let i = 0; i < len; i++) {
+          const l = left[i];
+          const r = right[i];
+          mid[i] = 0.5 * (l + r);
+          side[i] = 0.5 * (l - r);
+        }
+        this.analysisChannels = [mid, side];
+      }
+    } else {
+      this.isStereo = false;
+      this.analysisChannels = [new Float32Array(this.audioBuffer.getChannelData(0))];
+    }
   }
 
   /**

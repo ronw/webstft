@@ -21,6 +21,7 @@ export class MicRecorder {
     this.silentGain = null;
 
     this.numChannels = 1;
+    this.stereoMode = 'ms'; // 'ms' | 'lr'
     this.sampleRate = 48000;
     this.maxDurationSec = DEFAULT_MAX_RECORDING_SEC;
     this.maxSamples = 0;
@@ -198,6 +199,12 @@ export class MicRecorder {
     this.bufferedSamples = Math.min(cap, this.bufferedSamples + writeLen);
   }
 
+  setStereoMode(mode) {
+    if (mode === 'ms' || mode === 'lr') {
+      this.stereoMode = mode;
+    }
+  }
+
   _handleRawChunk(rawChannels) {
     const n = rawChannels[0].length;
     if (n === 0) return;
@@ -214,18 +221,22 @@ export class MicRecorder {
     const rmsDb = 20 * Math.log10(Math.max(1e-6, rms));
     this.peakLevel = rms;
 
-    // Prepare analysis channels: [mono] or [mid, side]
+    // Prepare analysis channels: [mono], [mid, side], or [left, right]
     let analysis;
     if (this.numChannels >= 2) {
       const L = rawChannels[0];
       const R = rawChannels[1];
-      const mid = new Float32Array(n);
-      const side = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        mid[i] = 0.5 * (L[i] + R[i]);
-        side[i] = 0.5 * (L[i] - R[i]);
+      if (this.stereoMode === 'lr') {
+        analysis = [new Float32Array(L), new Float32Array(R)];
+      } else {
+        const mid = new Float32Array(n);
+        const side = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          mid[i] = 0.5 * (L[i] + R[i]);
+          side[i] = 0.5 * (L[i] - R[i]);
+        }
+        analysis = [mid, side];
       }
-      analysis = [mid, side];
     } else {
       analysis = [new Float32Array(c0)];
     }
@@ -266,6 +277,9 @@ export class MicRecorder {
     if (this.numChannels >= 2) {
       const L = raw[0];
       const R = raw[1];
+      if (this.stereoMode === 'lr') {
+        return { channels: [L, R], durationSec: want / this.sampleRate };
+      }
       const mid = new Float32Array(want);
       const side = new Float32Array(want);
       for (let i = 0; i < want; i++) {

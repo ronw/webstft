@@ -88,10 +88,17 @@ export function computeViewWindow(currentTime, duration, viewDuration, isRecordi
 }
 
 /**
- * Compute responsive layout geometry (CSS pixels) for Mono, Stereo (Mid & Side),
- * or soloed Mid / Side single-pane view.
+ * Compute responsive layout geometry (CSS pixels) for Mono, Stereo (Mid & Side or Left & Right),
+ * or soloed single-pane channel view.
  */
-export function computeLayout(width, height, numChannels, transform = 'mel', monitorMode = 'stereo') {
+export function computeLayout(
+  width,
+  height,
+  numChannels,
+  transform = 'mel',
+  monitorMode = 'stereo',
+  stereoMode = 'ms'
+) {
   const compact = width < 640;
   const isCqt = transform === 'cqt';
   const marginLeft = isCqt ? (compact ? 68 : 88) : compact ? 46 : 58;
@@ -104,6 +111,10 @@ export function computeLayout(width, height, numChannels, transform = 'mel', mon
   const plotW = Math.max(40, width - marginLeft - marginRight);
   const totalPlotH = Math.max(40, height - marginTop - marginBottom);
 
+  const isLR = stereoMode === 'lr';
+  const ch0Label = isLR ? 'LEFT  (L)' : 'MID  (L+R)/2';
+  const ch1Label = isLR ? 'RIGHT  (R)' : 'SIDE  (L−R)/2';
+
   const panes = [];
   if (numChannels <= 1) {
     panes.push({
@@ -114,23 +125,23 @@ export function computeLayout(width, height, numChannels, transform = 'mel', mon
       channel: 0,
       label: 'MONO',
     });
-  } else if (monitorMode === 'mid') {
+  } else if (monitorMode === 'mid' || monitorMode === 'left') {
     panes.push({
       x: marginLeft,
       y: marginTop,
       w: plotW,
       h: totalPlotH,
       channel: 0,
-      label: 'MID  (L+R)/2',
+      label: ch0Label,
     });
-  } else if (monitorMode === 'side') {
+  } else if (monitorMode === 'side' || monitorMode === 'right') {
     panes.push({
       x: marginLeft,
       y: marginTop,
       w: plotW,
       h: totalPlotH,
       channel: 1,
-      label: 'SIDE  (L−R)/2',
+      label: ch1Label,
     });
   } else {
     const paneH = Math.max(20, (totalPlotH - paneGap) / 2);
@@ -140,7 +151,7 @@ export function computeLayout(width, height, numChannels, transform = 'mel', mon
       w: plotW,
       h: paneH,
       channel: 0,
-      label: 'MID  (L+R)/2',
+      label: ch0Label,
     });
     panes.push({
       x: marginLeft,
@@ -148,7 +159,7 @@ export function computeLayout(width, height, numChannels, transform = 'mel', mon
       w: plotW,
       h: paneH,
       channel: 1,
-      label: 'SIDE  (L−R)/2',
+      label: ch1Label,
     });
   }
 
@@ -782,8 +793,10 @@ export class OverlayRenderer {
       freqLine,
     ];
     if (renderer.numChannels > 1) {
-      lines.push(`Mid:  ${db0 !== null ? `${db0.toFixed(1)} dB` : '—'}`);
-      lines.push(`Side: ${db1 !== null ? `${db1.toFixed(1)} dB` : '—'}`);
+      const ch0Name = state.stereoMode === 'lr' ? 'Left: ' : 'Mid:  ';
+      const ch1Name = state.stereoMode === 'lr' ? 'Right:' : 'Side: ';
+      lines.push(`${ch0Name} ${db0 !== null ? `${db0.toFixed(1)} dB` : '—'}`);
+      lines.push(`${ch1Name} ${db1 !== null ? `${db1.toFixed(1)} dB` : '—'}`);
     } else {
       lines.push(`Mag:  ${db0 !== null ? `${db0.toFixed(1)} dB` : '—'}`);
     }

@@ -9,8 +9,15 @@
 import { TEST_SIGNALS } from '../audio/test-signals.js';
 import { formatTime } from '../render/overlay-renderer.js';
 
-const MONITOR_ORDER = ['stereo', 'mid', 'side'];
-const MONITOR_LABELS = { stereo: 'Stereo ↻', mid: 'Mid ↻', side: 'Side ↻' };
+const MONITOR_ORDER_MS = ['stereo', 'mid', 'side'];
+const MONITOR_ORDER_LR = ['stereo', 'left', 'right'];
+const MONITOR_LABELS = {
+  stereo: 'Stereo ↻',
+  mid: 'Mid ↻',
+  side: 'Side ↻',
+  left: 'Left ↻',
+  right: 'Right ↻',
+};
 const MIN_SPEED = 0.05;
 const MAX_SPEED = 16.0;
 
@@ -34,6 +41,7 @@ export class TransportController {
   constructor(callbacks) {
     this.cb = callbacks;
     this._isScrubbingSlider = false;
+    this._stereoMode = 'ms';
     this._monitorMode = 'stereo';
     this._isStereo = true;
     this._playbackRate = 1.0;
@@ -63,7 +71,11 @@ export class TransportController {
       speedDropdown: q('speed-dropdown'),
       speedPresetItems: Array.from(document.querySelectorAll('.speed-preset-item')),
       btnLoop: q('btn-loop'),
+      stereoModeGroup: q('stereo-mode-group'),
+      stereoModeButtons: Array.from(document.querySelectorAll('[data-stereo-mode]')),
       topMonitorGroup: q('top-monitor-group'),
+      btnMonitorCh0: q('btn-monitor-ch0'),
+      btnMonitorCh1: q('btn-monitor-ch1'),
       btnTopMonitor: q('btn-top-monitor'),
       monitorButtons: Array.from(document.querySelectorAll('[data-monitor]')),
       btnExportMenu: q('btn-export-menu'),
@@ -365,7 +377,17 @@ export class TransportController {
       this.cb.onLoop(next);
     });
 
-    // Stereo / Mid / Side view & monitor selector (top bar + drawer segmented + compact pill)
+    // Stereo channel representation (M/S vs L/R)
+    for (const btn of el.stereoModeButtons) {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.stereoMode;
+        if (mode === this._stereoMode) return;
+        this.setStereoMode(mode);
+        if (this.cb.onStereoMode) this.cb.onStereoMode(mode, this._monitorMode);
+      });
+    }
+
+    // Stereo / Mid / Side (or Stereo / Left / Right) view & monitor selector
     for (const btn of el.monitorButtons) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.monitor;
@@ -375,8 +397,9 @@ export class TransportController {
     }
     el.btnTopMonitor.addEventListener('click', () => {
       if (!this._isStereo) return;
-      const idx = MONITOR_ORDER.indexOf(this._monitorMode);
-      const next = MONITOR_ORDER[(idx + 1) % MONITOR_ORDER.length];
+      const order = this._stereoMode === 'lr' ? MONITOR_ORDER_LR : MONITOR_ORDER_MS;
+      const idx = order.indexOf(this._monitorMode);
+      const next = order[(idx + 1) % order.length];
       this.setMonitorMode(next);
       this.cb.onMonitorMode(next);
     });
@@ -440,11 +463,23 @@ export class TransportController {
         e.preventDefault();
         this.cb.onStepTime(e.shiftKey ? 5 : 1);
       } else if (e.key === 'm' || e.key === 'M') {
-        this.setMonitorMode('mid');
-        this.cb.onMonitorMode('mid');
+        const target = this._stereoMode === 'lr' ? 'left' : 'mid';
+        this.setMonitorMode(target);
+        this.cb.onMonitorMode(target);
       } else if (e.key === 's' || e.key === 'S') {
-        this.setMonitorMode('side');
-        this.cb.onMonitorMode('side');
+        const target = this._stereoMode === 'lr' ? 'right' : 'side';
+        this.setMonitorMode(target);
+        this.cb.onMonitorMode(target);
+      } else if (e.key === 'l' || e.key === 'L') {
+        if (this._stereoMode === 'lr') {
+          this.setMonitorMode('left');
+          this.cb.onMonitorMode('left');
+        }
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (this._stereoMode === 'lr') {
+          this.setMonitorMode('right');
+          this.cb.onMonitorMode('right');
+        }
       } else if (e.key === 'b' || e.key === 'B') {
         this.setMonitorMode('stereo');
         this.cb.onMonitorMode('stereo');
@@ -465,6 +500,29 @@ export class TransportController {
     }
   }
 
+  setStereoMode(mode) {
+    if (mode !== 'ms' && mode !== 'lr') return;
+    this._stereoMode = mode;
+    for (const btn of this.el.stereoModeButtons) {
+      btn.classList.toggle('active', btn.dataset.stereoMode === mode);
+    }
+    const isLR = mode === 'lr';
+    if (this.el.btnMonitorCh0) {
+      this.el.btnMonitorCh0.dataset.monitor = isLR ? 'left' : 'mid';
+      this.el.btnMonitorCh0.textContent = isLR ? 'Left' : 'Mid';
+    }
+    if (this.el.btnMonitorCh1) {
+      this.el.btnMonitorCh1.dataset.monitor = isLR ? 'right' : 'side';
+      this.el.btnMonitorCh1.textContent = isLR ? 'Right' : 'Side';
+    }
+    // Map active solo channel seamlessly across M/S <-> L/R
+    if (this._monitorMode === 'mid' && isLR) this._monitorMode = 'left';
+    else if (this._monitorMode === 'side' && isLR) this._monitorMode = 'right';
+    else if (this._monitorMode === 'left' && !isLR) this._monitorMode = 'mid';
+    else if (this._monitorMode === 'right' && !isLR) this._monitorMode = 'side';
+    this.setMonitorMode(this._monitorMode);
+  }
+
   setMonitorMode(mode) {
     this._monitorMode = mode;
     for (const btn of this.el.monitorButtons) {
@@ -476,6 +534,7 @@ export class TransportController {
 
   setStereoAvailable(isStereo) {
     this._isStereo = Boolean(isStereo);
+    if (this.el.stereoModeGroup) this.el.stereoModeGroup.hidden = !isStereo;
     this.el.topMonitorGroup.hidden = !isStereo;
     this.el.btnTopMonitor.hidden = !isStereo;
     for (const btn of this.el.monitorButtons) {

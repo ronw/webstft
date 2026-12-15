@@ -70,13 +70,20 @@ export function exportSpectrogramPNG({ glCanvas, overlayCanvas, state, meta, sou
     chroma: `Chroma (${state.chromaBins} bins, ${meta?.octaves || state.chromaOctaves} oct${state.chromaNormalize ? ', norm' : ''})`,
   };
 
+  const isLR = state.stereoMode === 'lr';
   const channelLabel =
     state.numChannels > 1
-      ? state.monitorMode === 'mid'
-        ? 'Mid (L+R)/2'
-        : state.monitorMode === 'side'
-          ? 'Side (L−R)/2'
-          : 'Stereo (M/S)'
+      ? state.monitorMode === 'mid' || state.monitorMode === 'left'
+        ? isLR
+          ? 'Left (L)'
+          : 'Mid (L+R)/2'
+        : state.monitorMode === 'side' || state.monitorMode === 'right'
+          ? isLR
+            ? 'Right (R)'
+            : 'Side (L−R)/2'
+          : isLR
+            ? 'Stereo (L/R)'
+            : 'Stereo (M/S)'
       : 'Mono';
 
   const parts = [

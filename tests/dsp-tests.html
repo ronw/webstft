@@ -536,6 +536,13 @@
 
       const mono = computeLayout(1000, 600, 1, 'mel', 'side');
       assert(mono.panes.length === 1 && mono.panes[0].channel === 0, 'Mono ignores side mode');
+
+      const lr = computeLayout(1000, 600, 2, 'mel', 'stereo', 'lr');
+      assert(lr.panes.length === 2 && lr.panes[0].label.startsWith('LEFT') && lr.panes[1].label.startsWith('RIGHT'), 'L/R dual pane labels');
+      const leftOnly = computeLayout(1000, 600, 2, 'mel', 'left', 'lr');
+      assert(leftOnly.panes.length === 1 && leftOnly.panes[0].channel === 0 && leftOnly.panes[0].label.startsWith('LEFT'), 'Left single pane');
+      const rightOnly = computeLayout(1000, 600, 2, 'mel', 'right', 'lr');
+      assert(rightOnly.panes.length === 1 && rightOnly.panes[0].channel === 1 && rightOnly.panes[0].label.startsWith('RIGHT'), 'Right single pane');
     });
 
     // Run all tests

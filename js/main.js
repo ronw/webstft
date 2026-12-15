@@ -22,6 +22,7 @@ const state = {
   isStereo: true,
   hasAudio: false,
   hasSpectrogram: false,
+  stereoMode: 'ms', // 'ms' | 'lr'
   monitorMode: 'stereo',
 
   // Transform & DSP parameters
@@ -193,6 +194,31 @@ const transport = new TransportController({
   },
   onLoop: (enabled) => {
     audioEngine.setLoop(enabled);
+  },
+  onStereoMode: (mode, mappedMonitorMode) => {
+    state.stereoMode = mode;
+    if (mappedMonitorMode) {
+      state.monitorMode = mappedMonitorMode;
+      audioEngine.setMonitorMode(mappedMonitorMode);
+    }
+    audioEngine.setStereoMode(mode);
+    micRecorder.setStereoMode(mode);
+    if (state.isStereo) {
+      const chTag = mode === 'lr' ? 'Stereo (L/R)' : 'Stereo (M/S)';
+      if (micRecorder.isRecording) {
+        transport.setSourceTitle(
+          `Live Mic · ${chTag} · ${(state.sampleRate / 1000).toFixed(1)} kHz · ${micRecorder.maxDurationSec}s buf`
+        );
+        restartLiveStream();
+      } else if (state.hasAudio) {
+        transport.setSourceTitle(
+          `${audioEngine.sourceLabel || 'Audio'} · ${chTag} · ${(state.sampleRate / 1000).toFixed(1)} kHz`
+        );
+        runOfflineAnalysis();
+      }
+    }
+    updateLayout();
+    requestRender();
   },
   onMonitorMode: (mode) => {
     state.monitorMode = mode;
@@ -432,8 +458,9 @@ function onAudioLoaded(info) {
   controls.syncFromState();
   transport.setStereoAvailable(info.isStereo);
   transport.setPlaying(false);
+  const chTag = state.stereoMode === 'lr' ? 'Stereo (L/R)' : 'Stereo (M/S)';
   transport.setSourceTitle(
-    `${info.label} · ${info.isStereo ? 'Stereo (M/S)' : 'Mono'} · ${(info.sampleRate / 1000).toFixed(1)} kHz`
+    `${info.label} · ${info.isStereo ? chTag : 'Mono'} · ${(info.sampleRate / 1000).toFixed(1)} kHz`
   );
   transport.updateTime(0, info.duration);
 
@@ -591,8 +618,9 @@ async function startMicRecording(opts = {}) {
     controls.syncFromState();
     transport.setRecording(true);
     transport.setStereoAvailable(info.isStereo);
+    const chTag = state.stereoMode === 'lr' ? 'Stereo (L/R)' : 'Stereo (M/S)';
     transport.setSourceTitle(
-      `Live Mic (${info.deviceLabel}) · ${info.isStereo ? 'Stereo (M/S)' : 'Mono'} · ${(info.sampleRate / 1000).toFixed(1)} kHz · ${info.maxDurationSec}s buf`
+      `Live Mic (${info.deviceLabel}) · ${info.isStereo ? chTag : 'Mono'} · ${(info.sampleRate / 1000).toFixed(1)} kHz · ${info.maxDurationSec}s buf`
     );
 
     if (info.contextSuspended) {
@@ -718,7 +746,7 @@ function updateLayout() {
   const rect = viewportEl.getBoundingClientRect();
   const w = Math.max(100, rect.width);
   const h = Math.max(120, rect.height);
-  layout = computeLayout(w, h, state.numChannels, state.transform, state.monitorMode);
+  layout = computeLayout(w, h, state.numChannels, state.transform, state.monitorMode, state.stereoMode);
   transport.syncTimelineLayout(layout);
 }
 
@@ -808,6 +836,13 @@ const qCmap = query.get('cmap');
 if (qCmap) {
   state.colormap = qCmap;
   glRenderer.setColormap(state.colormap, state.colormapInvert);
+}
+const qStereo = query.get('stereo');
+if (qStereo === 'lr' || qStereo === 'ms') {
+  state.stereoMode = qStereo;
+  audioEngine.setStereoMode(qStereo);
+  micRecorder.setStereoMode(qStereo);
+  transport.setStereoMode(qStereo);
 }
 const qView = parseFloat(query.get('view'));
 if (Number.isFinite(qView) && qView >= 0.5 && qView <= 60) {

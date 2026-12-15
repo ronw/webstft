@@ -168,8 +168,14 @@ body {
   flex-shrink: 0;
 }
 
+.stereo-mode-group,
 .top-monitor-wide {
   flex-shrink: 0;
+}
+
+.stereo-mode-group .seg-btn {
+  padding: 4px 6px;
+  font-size: 11px;
 }
 
 .unified-bar .top-monitor-compact {
