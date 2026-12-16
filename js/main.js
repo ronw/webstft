@@ -26,7 +26,8 @@ const state = {
   monitorMode: 'stereo',
 
   // Transform & DSP parameters
-  transform: 'mel', // 'linear' | 'log' | 'mel' | 'cqt'
+  transform: 'mel', // 'linear' | 'log' | 'mel' | 'cqt' | 'chroma'
+  stftDisplay: 'magnitude', // 'magnitude' | 'rainbowgram' | 'group_delay' | 'coherence'
   windowType: 'hann',
   kaiserBeta: 8.6,
   windowMs: 40,
@@ -57,6 +58,7 @@ const state = {
   // View & Appearance
   viewDuration: 10.0, // Default 10s: 5s before current time, 5s after
   colormap: 'viridis',
+  rainbowColormap: 'twilight_shifted',
   colormapInvert: false,
   dbMin: -100,
   dbMax: 0,
@@ -114,7 +116,12 @@ const controls = new ControlsController({
     requestRender();
   },
   onColormapChange: () => {
-    glRenderer.setColormap(state.colormap, state.colormapInvert);
+    const isRainbow =
+      (state.transform === 'linear' || state.transform === 'log') &&
+      state.stftDisplay === 'rainbowgram';
+    const activeMap = isRainbow ? state.rainbowColormap : state.colormap;
+    glRenderer.setColormap(activeMap, state.colormapInvert);
+    updateLayout();
     requestRender();
   },
   onAutoDb: () => {
@@ -331,6 +338,7 @@ dspWorker.onmessage = (event) => {
       hideProgress();
       glRenderer.setData({
         channels: msg.channels,
+        auxChannels: msg.auxChannels || null,
         nFrames: msg.nFrames,
         nBins: msg.nBins,
         meta: msg.meta,
@@ -355,6 +363,7 @@ dspWorker.onmessage = (event) => {
         meta: msg.meta,
         binFreqs: msg.binFreqs,
         channels: msg.channels,
+        auxChannels: msg.auxChannels || null,
         protectSet: visibleTileSet,
       });
       state.hasSpectrogram = true;
@@ -394,7 +403,7 @@ dspWorker.onmessage = (event) => {
 
     case 'stream_frames': {
       if (!micRecorder.isRecording || msg.streamId !== streamSessionId) return;
-      glRenderer.appendStreamFrames(msg.channels, msg.frameCount);
+      glRenderer.appendStreamFrames(msg.channels, msg.frameCount, msg.auxChannels || null);
       if (glRenderer.meta) {
         liveDuration = glRenderer.timeOrigin + glRenderer.nFrames * glRenderer.meta.hopSeconds;
       }
@@ -418,6 +427,7 @@ dspWorker.onerror = (err) => {
 function getDspParamsSnapshot() {
   return {
     transform: state.transform,
+    stftDisplay: state.stftDisplay,
     windowType: state.windowType,
     kaiserBeta: state.kaiserBeta,
     windowMs: state.windowMs,
@@ -746,7 +756,15 @@ function updateLayout() {
   const rect = viewportEl.getBoundingClientRect();
   const w = Math.max(100, rect.width);
   const h = Math.max(120, rect.height);
-  layout = computeLayout(w, h, state.numChannels, state.transform, state.monitorMode, state.stereoMode);
+  layout = computeLayout(
+    w,
+    h,
+    state.numChannels,
+    state.transform,
+    state.monitorMode,
+    state.stereoMode,
+    state.stftDisplay
+  );
   transport.syncTimelineLayout(layout);
 }
 
@@ -779,6 +797,7 @@ function renderFrame() {
     dbMin: state.dbMin,
     dbMax: state.dbMax,
     smooth: state.smooth,
+    stftDisplay: state.stftDisplay,
   });
 
   overlayRenderer.render({
@@ -879,8 +898,8 @@ if (initialUrl) {
   transport.setActiveSourceTab('mic');
 }
 
-// PWA Service Worker registration (enables offline standalone install on Android & desktop Chrome)
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+// PWA Service Worker registration (HTTPS production only, to avoid sticky SW caches during local dev)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   });

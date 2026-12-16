@@ -62,9 +62,17 @@ export function exportSpectrogramPNG({ glCanvas, overlayCanvas, state, meta, sou
   ctx.textBaseline = 'top';
   ctx.fillText(title, 14, 8);
 
+  const stftModeSuffix =
+    state.stftDisplay === 'rainbowgram'
+      ? ' · Rainbowgram'
+      : state.stftDisplay === 'if_dev'
+        ? ' · Instantaneous Frequency'
+        : state.stftDisplay === 'group_delay'
+          ? ' · Group Delay'
+          : '';
   const transformLabels = {
-    linear: 'Linear STFT',
-    log: 'Log-Freq STFT',
+    linear: `Linear STFT${stftModeSuffix}`,
+    log: `Log-Freq STFT${stftModeSuffix}`,
     mel: `${state.melScale === 'erb' ? 'ERB' : state.melScale === 'bark' ? 'Bark' : 'Mel'} (${state.nMels} bands${state.melScale === 'slaney' || state.melScale === 'htk' ? `, ${state.melScale}` : ''})`,
     cqt: `Constant-Q (${state.binsPerOctave} bpo, ${meta?.octaves || state.cqtOctaves} oct)`,
     chroma: `Chroma (${state.chromaBins} bins, ${meta?.octaves || state.chromaOctaves} oct${state.chromaNormalize ? ', norm' : ''})`,
@@ -86,6 +94,17 @@ export function exportSpectrogramPNG({ glCanvas, overlayCanvas, state, meta, sou
             : 'Stereo (M/S)'
       : 'Mono';
 
+  const activeStftDisplay =
+    state.transform === 'linear' || state.transform === 'log'
+      ? state.stftDisplay || 'magnitude'
+      : 'magnitude';
+  const colorLabel =
+    activeStftDisplay === 'rainbowgram'
+      ? `${state.rainbowColormap || 'twilight_shifted'} [${state.dbMin}..${state.dbMax} dB]`
+      : activeStftDisplay === 'if_dev' || activeStftDisplay === 'group_delay'
+        ? `brightness [${state.dbMin}..${state.dbMax} dB]`
+        : `${state.colormap} [${state.dbMin}..${state.dbMax} dB]`;
+
   const parts = [
     transformLabels[state.transform] || state.transform,
     channelLabel,
@@ -94,7 +113,7 @@ export function exportSpectrogramPNG({ glCanvas, overlayCanvas, state, meta, sou
       : `win ${state.windowMs} ms (${state.windowType}) · hop ${state.hopMs} ms · Nfft ${meta?.fftSize || '—'}`,
     meta ? `${(meta.sampleRate / 1000).toFixed(1)} kHz` : '',
     `t = ${formatTime(currentTime, true)} (±${(state.viewDuration / 2).toFixed(1)}s)`,
-    `${state.colormap} [${state.dbMin}..${state.dbMax} dB]`,
+    colorLabel,
   ].filter(Boolean);
 
   ctx.fillStyle = '#8b949e';

@@ -5,7 +5,7 @@
  * deployed to GitHub Pages roll out automatically when online.
  */
 
-const CACHE_NAME = 'webstft-v2';
+const CACHE_NAME = 'webstft-v3';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -71,7 +71,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();

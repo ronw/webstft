@@ -5,7 +5,7 @@
  * debounced DSP worker recomputations (transform, window, hop, FFT, Mel, CQT).
  */
 
-import { COLORMAP_LIST, getColormapCSSGradient } from '../render/colormaps.js';
+import { COLORMAP_LIST, CYCLIC_COLORMAP_LIST, getColormapCSSGradient } from '../render/colormaps.js';
 import { WINDOW_TYPES } from '../dsp/windows.js';
 
 export class ControlsController {
@@ -26,6 +26,7 @@ export class ControlsController {
 
     this._dspTimer = null;
     this._el = {};
+    this._colormapListMode = null;
 
     this._initDOM();
     this._bindEvents();
@@ -56,6 +57,7 @@ export class ControlsController {
       secCqt: q('section-cqt'),
       secChroma: q('section-chroma'),
 
+      stftDisplay: q('ctrl-stft-display'),
       dispFMin: q('ctrl-disp-fmin'),
       dispFMax: q('ctrl-disp-fmax'),
 
@@ -80,6 +82,9 @@ export class ControlsController {
       viewDur: q('ctrl-view-dur'),
       viewDurNum: q('ctrl-view-dur-num'),
       viewDurHalf: q('view-dur-half-label'),
+      labelColorLimits: q('label-color-limits'),
+      rowStftDisplay: q('row-stft-display'),
+      rowColormap: q('row-colormap'),
       colormapSelect: q('ctrl-colormap'),
       colormapPreview: q('ctrl-colormap-preview'),
       colormapInvert: q('ctrl-colormap-invert'),
@@ -102,9 +107,17 @@ export class ControlsController {
       this._el.windowType.appendChild(opt);
     }
 
-    // Populate colormap dropdown
+    // Populate colormap dropdown (sequential by default)
+    this._populateColormapOptions(false);
+  }
+
+  _populateColormapOptions(isCyclic) {
+    const mode = isCyclic ? 'cyclic' : 'sequential';
+    if (this._colormapListMode === mode) return;
+    this._colormapListMode = mode;
+    const list = isCyclic ? CYCLIC_COLORMAP_LIST : COLORMAP_LIST;
     this._el.colormapSelect.innerHTML = '';
-    for (const cm of COLORMAP_LIST) {
+    for (const cm of list) {
       const opt = document.createElement('option');
       opt.value = cm.id;
       opt.textContent = cm.label;
@@ -140,6 +153,7 @@ export class ControlsController {
         }
 
         this.syncFromState();
+        this.onColormapChange();
 
         // Switching between Linear <-> Log uses identical STFT data (zero recomputation!)
         const isStftToggle =
@@ -186,6 +200,15 @@ export class ControlsController {
     });
 
     // Linear / Log frequency bounds (instant GPU update!)
+    // STFT phase / view mode & display frequency range
+    if (el.stftDisplay) {
+      el.stftDisplay.addEventListener('change', () => {
+        st.stftDisplay = el.stftDisplay.value;
+        this.syncFromState();
+        this.onColormapChange();
+        this._scheduleDsp(0);
+      });
+    }
     el.dispFMin.addEventListener('change', () => {
       const minBound = st.transform === 'log' ? 5 : 0;
       const v = Math.max(minBound, Math.min(st.dispFMax - 20, parseFloat(el.dispFMin.value) || 0));
@@ -276,7 +299,11 @@ export class ControlsController {
 
     // Colormap select & invert
     el.colormapSelect.addEventListener('change', () => {
-      st.colormap = el.colormapSelect.value;
+      if (this._getActiveStftDisplay() === 'rainbowgram') {
+        st.rainbowColormap = el.colormapSelect.value;
+      } else {
+        st.colormap = el.colormapSelect.value;
+      }
       this._updateColorBarPreview();
       this.onColormapChange();
     });
@@ -336,6 +363,12 @@ export class ControlsController {
     });
   }
 
+  _getActiveStftDisplay() {
+    const st = this.state;
+    if (st.transform !== 'linear' && st.transform !== 'log') return 'magnitude';
+    return st.stftDisplay || 'magnitude';
+  }
+
   _updateColorBarPreview() {
     const el = this._el;
     const st = this.state;
@@ -347,7 +380,12 @@ export class ControlsController {
 
     el.colormapPreview.style.left = `${pMin}%`;
     el.colormapPreview.style.width = `${pMax - pMin}%`;
-    el.colormapPreview.style.background = getColormapCSSGradient(st.colormap, st.colormapInvert);
+    const activeDisplay = this._getActiveStftDisplay();
+    if (activeDisplay === 'magnitude') {
+      el.colormapPreview.style.background = getColormapCSSGradient(st.colormap, st.colormapInvert);
+    } else {
+      el.colormapPreview.style.background = 'linear-gradient(90deg, #0d1117 0%, #e6edf3 100%)';
+    }
 
     // Prevent thumbs from locking when close to sliderMax
     el.dbMin.style.zIndex = st.dbMin > sliderMax - 20 ? '4' : '2';
@@ -383,11 +421,26 @@ export class ControlsController {
     el.hopMsNum.value = String(st.hopMs);
     el.zeroPad.value = String(st.zeroPadFactor);
 
-    el.secStftFreq.hidden = isCqtBased || isMel;
+    const isStft = !isCqtBased && !isMel;
+    el.secStftFreq.hidden = !isStft;
     el.secMel.hidden = !isMel;
     el.secCqt.hidden = !isCqt;
     el.secChroma.hidden = !isChroma;
 
+    if (el.rowStftDisplay) el.rowStftDisplay.hidden = !isStft;
+    if (el.stftDisplay) el.stftDisplay.value = st.stftDisplay || 'magnitude';
+    const activeDisplay = this._getActiveStftDisplay();
+    const isRainbow = activeDisplay === 'rainbowgram';
+    const isDiverging = activeDisplay === 'if_dev' || activeDisplay === 'group_delay';
+    if (el.rowColormap) el.rowColormap.hidden = isDiverging;
+    this._populateColormapOptions(isRainbow);
+    if (el.labelColorLimits) {
+      el.labelColorLimits.textContent = isRainbow
+        ? 'Color & Alpha (dB)'
+        : isDiverging
+          ? 'Color & Brightness (dB)'
+          : 'Color & Limits (dB)';
+    }
     el.dispFMin.value = String(Math.round(st.dispFMin));
     el.dispFMax.value = String(Math.round(st.dispFMax));
 
@@ -411,7 +464,9 @@ export class ControlsController {
     el.viewDurNum.value = String(Number(st.viewDuration.toFixed(1)));
     el.viewDurHalf.textContent = `(±${(st.viewDuration / 2).toFixed(1)}s)`;
 
-    el.colormapSelect.value = st.colormap;
+    el.colormapSelect.value = isRainbow
+      ? st.rainbowColormap || 'twilight_shifted'
+      : st.colormap;
     el.colormapInvert.checked = st.colormapInvert;
 
     el.dbMin.value = String(Math.max(-140, Math.min(20, st.dbMin)));

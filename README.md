@@ -13,12 +13,16 @@ Live app: **https://ronw.github.io/webstft/**
   - **Built-in Demo / Calibration Signals**: Stereo Mid/Side showcase, musical chords/octaves, and 0 dBFS reference signals.
 - **Time-Frequency Transforms**
   - **Linear STFT** & **Log-Frequency STFT** with arbitrary window sizes, hop sizes, FFT zero-padding (`1×`–`8×`), and window functions (`Hann`, `Hamming`, `Blackman`, `Blackman-Harris`, `Kaiser` with β, `Flat-top`, `Rectangular`).
-  - **Mel Spectrogram** (default: 256 bands, Slaney & HTK scales).
-  - **Constant-Q Transform (CQT)** — multi-rate octave-by-octave analysis with musical note + Hz frequency ticks.
-  - **Chroma** — CQT pitch-class folding (`C`–`B`) with optional per-frame normalization.
-- **Stereo Mid / Side Analysis**
-  - Automatically renders aligned **Mid `(L+R)/2`** and **Side `(L−R)/2`** panes for stereo signals (or single **Mono** pane for mono).
-  - One-click **Stereo / Mid / Side** switching expands the soloed channel to full height and switches Web Audio monitoring simultaneously.
+  - **STFT Phase Views** (*Color by*, with a 2D bivariate `dB × phase` colorbar):
+    - **Rainbowgram (`rad`)** — demodulated STFT phase with magnitude alpha blending (`Twilight Shifted`, `Twilight`, `HSV`), matching [`librosa`'s rainbowgram](https://librosa.org/doc/latest/auto_examples/plot_rainbowgram.html).
+    - **Instantaneous Frequency (`Hz`)** — heterodyned sub-bin instantaneous frequency offset ($\partial\phi/\partial t$, scaled to ±1 FFT bin), analogous to `librosa.ifgram` and the frequency correction in [`librosa.reassigned_spectrogram`](https://librosa.org/doc/latest/generated/librosa.reassigned_spectrogram.html).
+    - **Group Delay (`ms`)** — Auger–Flandrin local group delay ($-\partial\phi/\partial\omega = \operatorname{Re}(S_{t\cdot h}/S_h)$, scaled to ±W/4), matching the time correction in [`librosa.reassigned_spectrogram`](https://librosa.org/doc/latest/generated/librosa.reassigned_spectrogram.html).
+  - **Mel / Auditory Filterbank** (default: 256 bands; `Slaney`, `HTK`, `ERB`, and `Bark` scales — `Slaney` and `HTK` matching [`librosa.filters.mel`](https://librosa.org/doc/latest/generated/librosa.filters.mel.html)).
+  - **Constant-Q Transform (CQT)** — multi-rate octave-by-octave analysis with musical note + Hz frequency ticks (analogous to [`librosa.cqt`](https://librosa.org/doc/latest/generated/librosa.cqt.html)).
+  - **Chroma** — CQT pitch-class folding (`C`–`B`) with optional per-frame normalization (analogous to [`librosa.feature.chroma_cqt`](https://librosa.org/doc/latest/generated/librosa.feature.chroma_cqt.html)).
+- **Stereo Analysis (Mid/Side & Left/Right)**
+  - Automatically renders aligned **Mid `(L+R)/2` / Side `(L−R)/2`** or **Left `(L)` / Right `(R)`** panes for stereo signals (or single **Mono** pane for mono).
+  - One-click **Stereo / Mid / Side** (or **Left / Right**) switching expands the soloed channel to full height and switches Web Audio monitoring simultaneously.
 - **Interactive Inspection & Export**
   - Click-to-seek, drag-to-scrub, scroll/pinch time-window zoom (`0.5s`–`60s`), synchronized crosshair readout (time, frequency, musical note + cents, exact Mid/Side dB).
   - Editable playback speed (`0.05×`–`16×`, supports decimals and fractions like `3/2`) and loop toggle.

@@ -284,7 +284,7 @@
 
           <!-- Context: Linear / Log STFT Frequency Range -->
           <div id="section-stft-freq" class="control-group" hidden>
-            <label class="group-title">Frequency Range (Hz)</label>
+            <label class="group-title">STFT Frequency Range</label>
             <div class="dual-field-row">
               <label class="field-col">
                 <span>Min Hz</span>
@@ -403,11 +403,21 @@
           <!-- Color & dB Limits (Condensed) -->
           <div class="control-group">
             <div class="group-header-row">
-              <label class="group-title">Color &amp; Limits (dB)</label>
+              <label id="label-color-limits" class="group-title">Color &amp; Limits (dB)</label>
               <button id="btn-auto-db" type="button" class="btn btn-xs">Auto</button>
             </div>
 
-            <div class="cmap-select-row">
+            <div id="row-stft-display" class="ctrl-row" hidden>
+              <label for="ctrl-stft-display">Color by</label>
+              <select id="ctrl-stft-display" class="select-input full" title="Magnitude, Librosa-style Rainbowgram (demodulated phase), Instantaneous Frequency offset, or Group Delay">
+                <option value="magnitude" selected>Magnitude (dB)</option>
+                <option value="rainbowgram">Rainbowgram (rad)</option>
+                <option value="if_dev">Instantaneous Frequency (Hz)</option>
+                <option value="group_delay">Group Delay (ms)</option>
+              </select>
+            </div>
+
+            <div id="row-colormap" class="cmap-select-row">
               <select id="ctrl-colormap" class="select-input full" aria-label="Colormap"></select>
               <label class="inline-check">
                 <input id="ctrl-colormap-invert" type="checkbox" />

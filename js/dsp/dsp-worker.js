@@ -143,7 +143,17 @@ function handleAnalyze(msg) {
     }
   }
 
+  const stftDisplay =
+    !melFb &&
+    (params.stftDisplay === 'rainbowgram' ||
+      params.stftDisplay === 'if_dev' ||
+      params.stftDisplay === 'group_delay')
+      ? params.stftDisplay
+      : 'magnitude';
+  const needAux = stftDisplay !== 'magnitude';
+
   const channelResults = [];
+  const auxResults = needAux ? [] : null;
   const tmpAmp = melFb ? new Float32Array(stftBins) : null;
   const reportStep = Math.max(1, Math.floor(nFrames / 20));
 
@@ -151,11 +161,24 @@ function handleAnalyze(msg) {
     if (jobId !== activeJobId) return;
     const signal = channels[ch];
     const data = new Float32Array(nFrames * outBins);
+    const aux = needAux ? new Uint8Array(nFrames * outBins) : null;
 
     if (melFb) {
       for (let m = 0; m < nFrames; m++) {
         proc.computeFrameAmplitude(signal, m * hopLength, tmpAmp);
         melFb.applyAmplitudeToDb(tmpAmp, data, m * outBins);
+        if (m % reportStep === 0) {
+          self.postMessage({
+            type: 'progress',
+            jobId,
+            progress: (ch + m / nFrames) / numChannels,
+          });
+        }
+      }
+    } else if (needAux) {
+      const phaseState = stftDisplay !== 'group_delay' ? proc.createPhaseState() : null;
+      for (let m = 0; m < nFrames; m++) {
+        proc.computeFramePhaseAux(signal, m * hopLength, data, aux, m * outBins, stftDisplay, phaseState);
         if (m % reportStep === 0) {
           self.postMessage({
             type: 'progress',
@@ -178,11 +201,15 @@ function handleAnalyze(msg) {
     }
 
     channelResults.push(data);
+    if (auxResults) auxResults.push(aux);
   }
 
   if (jobId !== activeJobId) return;
 
   const transferables = channelResults.map((arr) => arr.buffer);
+  if (auxResults) {
+    for (const arr of auxResults) transferables.push(arr.buffer);
+  }
   transferables.push(binFreqs.buffer);
 
   self.postMessage(
@@ -197,9 +224,11 @@ function handleAnalyze(msg) {
         ...extraMeta,
         nBins: outBins,
         transform,
+        stftDisplay,
       },
       binFreqs,
       channels: channelResults,
+      auxChannels: auxResults,
       elapsedMs: performance.now() - t0,
     },
     transferables
@@ -303,18 +332,46 @@ function handleAnalyzeTile(msg) {
     }
   }
 
+  const stftDisplay =
+    !melFb &&
+    (params.stftDisplay === 'rainbowgram' ||
+      params.stftDisplay === 'if_dev' ||
+      params.stftDisplay === 'group_delay')
+      ? params.stftDisplay
+      : 'magnitude';
+  const needAux = stftDisplay !== 'magnitude';
+
   const channelResults = [];
+  const auxResults = needAux ? [] : null;
   const tmpAmp = melFb ? new Float32Array(stftBins) : null;
 
   for (let ch = 0; ch < numChannels; ch++) {
     const signal = channels[ch];
     const data = new Float32Array(frameCount * outBins);
+    const aux = needAux ? new Uint8Array(frameCount * outBins) : null;
 
     if (melFb) {
       for (let m = 0; m < frameCount; m++) {
         const localCenter = (frameStart + m) * hopLength - sliceStartSample;
         proc.computeFrameAmplitude(signal, localCenter, tmpAmp);
         melFb.applyAmplitudeToDb(tmpAmp, data, m * outBins);
+      }
+    } else if (needAux) {
+      const phaseState = stftDisplay !== 'group_delay' ? proc.createPhaseState() : null;
+      // Pre-seed prior frame from padded slice so cross-frame IF deviation is seamless across tile boundaries
+      if (phaseState && stftDisplay === 'if_dev') {
+        const preFrames = 1;
+        for (let p = preFrames; p >= 1; p--) {
+          const prevFrame = frameStart - p;
+          if (prevFrame >= 0) {
+            const localCenter = prevFrame * hopLength - sliceStartSample;
+            proc.computeFramePhaseAux(signal, localCenter, null, null, 0, stftDisplay, phaseState);
+          }
+        }
+      }
+      for (let m = 0; m < frameCount; m++) {
+        const localCenter = (frameStart + m) * hopLength - sliceStartSample;
+        proc.computeFramePhaseAux(signal, localCenter, data, aux, m * outBins, stftDisplay, phaseState);
       }
     } else {
       for (let m = 0; m < frameCount; m++) {
@@ -324,9 +381,13 @@ function handleAnalyzeTile(msg) {
     }
 
     channelResults.push(data);
+    if (auxResults) auxResults.push(aux);
   }
 
   const transferables = channelResults.map((arr) => arr.buffer);
+  if (auxResults) {
+    for (const arr of auxResults) transferables.push(arr.buffer);
+  }
   transferables.push(binFreqs.buffer);
 
   self.postMessage(
@@ -342,9 +403,11 @@ function handleAnalyzeTile(msg) {
         ...extraMeta,
         nBins: outBins,
         transform,
+        stftDisplay,
       },
       binFreqs,
       channels: channelResults,
+      auxChannels: auxResults,
       elapsedMs: performance.now() - t0,
     },
     transferables
@@ -431,12 +494,26 @@ function handleStreamInit(msg) {
     }
   }
 
+  const stftDisplay =
+    !melFb &&
+    (params.stftDisplay === 'rainbowgram' ||
+      params.stftDisplay === 'if_dev' ||
+      params.stftDisplay === 'group_delay')
+      ? params.stftDisplay
+      : 'magnitude';
+  const needAux = stftDisplay !== 'magnitude';
+
   const ringSize = Math.max(winLength * 2, 4096);
   const rings = Array.from({ length: numChannels }, () => new Float32Array(ringSize));
 
   streamState = {
     streamId,
     transform,
+    stftDisplay,
+    needAux,
+    phaseStates: needAux && stftDisplay !== 'group_delay'
+      ? Array.from({ length: numChannels }, () => proc.createPhaseState())
+      : null,
     numChannels,
     nBins: outBins,
     proc,
@@ -452,6 +529,7 @@ function handleStreamInit(msg) {
       ...extraMeta,
       nBins: outBins,
       transform,
+      stftDisplay,
     },
   };
 
@@ -510,8 +588,9 @@ function handleStreamPush(msg) {
 
   // STFT / Log / Mel streaming
   const sampleCount = channels[0].length;
-  const { rings, ringSize, hopLength, proc, melFb, tmpAmp } = streamState;
+  const { rings, ringSize, hopLength, proc, melFb, tmpAmp, stftDisplay, needAux, phaseStates } = streamState;
   const framesPerCh = Array.from({ length: numChannels }, () => []);
+  const auxPerCh = needAux ? Array.from({ length: numChannels }, () => []) : null;
 
   for (let i = 0; i < sampleCount; i++) {
     for (let ch = 0; ch < numChannels; ch++) {
@@ -523,11 +602,24 @@ function handleStreamPush(msg) {
     if (streamState.samplesSinceHop >= hopLength) {
       streamState.samplesSinceHop -= hopLength;
       for (let ch = 0; ch < numChannels; ch++) {
-        proc.computeRingFrameAmplitude(rings[ch], streamState.writePos, tmpAmp);
         const frameDb = new Float32Array(nBins);
         if (melFb) {
+          proc.computeRingFrameAmplitude(rings[ch], streamState.writePos, tmpAmp);
           melFb.applyAmplitudeToDb(tmpAmp, frameDb, 0);
+        } else if (needAux) {
+          const frameAux = new Uint8Array(nBins);
+          proc.computeRingFramePhaseAux(
+            rings[ch],
+            streamState.writePos,
+            frameDb,
+            frameAux,
+            0,
+            stftDisplay,
+            phaseStates ? phaseStates[ch] : null
+          );
+          auxPerCh[ch].push(frameAux);
         } else {
+          proc.computeRingFrameAmplitude(rings[ch], streamState.writePos, tmpAmp);
           for (let k = 0; k < nBins; k++) {
             frameDb[k] = Math.max(DB_FLOOR, LOG10_20 * Math.log(tmpAmp[k] + EPS_AMP));
           }
@@ -541,6 +633,7 @@ function handleStreamPush(msg) {
   if (count === 0) return;
 
   const packed = [];
+  const packedAux = needAux ? [] : null;
   const transferables = [];
   for (let ch = 0; ch < numChannels; ch++) {
     const flat = new Float32Array(count * nBins);
@@ -549,10 +642,19 @@ function handleStreamPush(msg) {
     }
     packed.push(flat);
     transferables.push(flat.buffer);
+
+    if (needAux) {
+      const flatAux = new Uint8Array(count * nBins);
+      for (let f = 0; f < count; f++) {
+        flatAux.set(auxPerCh[ch][f], f * nBins);
+      }
+      packedAux.push(flatAux);
+      transferables.push(flatAux.buffer);
+    }
   }
 
   self.postMessage(
-    { type: 'stream_frames', streamId, frameCount: count, channels: packed },
+    { type: 'stream_frames', streamId, frameCount: count, channels: packed, auxChannels: packedAux },
     transferables
   );
 }

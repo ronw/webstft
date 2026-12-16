@@ -62,6 +62,35 @@ export class STFTFrameProcessor {
     this.nBins = nBins;
     this.winLength = winLength;
     this.halfWin = Math.floor(winLength / 2);
+
+    // Lazily allocated time-ramped window & FFT scratch for Group Delay
+    this._tWin = null;
+    this._reT = null;
+    this._imT = null;
+  }
+
+  _ensureGroupDelayBuffers() {
+    if (this._tWin) return;
+    const L = this.winLength;
+    const center = (L - 1) * 0.5;
+    this._tWin = new Float32Array(L);
+    for (let n = 0; n < L; n++) {
+      this._tWin[n] = (n - center) * this.window[n];
+    }
+    this._reT = new Float32Array(this.meta.fftSize);
+    this._imT = new Float32Array(this.meta.fftSize);
+  }
+
+  /**
+   * Allocate per-channel cross-frame phase state for Rainbowgram / IF Deviation.
+   */
+  createPhaseState() {
+    return {
+      hasPrev: false,
+      frameIndex: 0,
+      prevRe: new Float32Array(this.nBins),
+      prevIm: new Float32Array(this.nBins),
+    };
   }
 
   /**
@@ -182,6 +211,206 @@ export class STFTFrameProcessor {
       outAmp[k] = Math.hypot(re[k], im[k]) * twoInvCG;
     }
     outAmp[lastBin] = Math.hypot(re[lastBin], im[lastBin]) * invCG;
+  }
+
+  /**
+   * Compute both dB magnitude and 8-bit auxiliary phase feature for a centered frame.
+   * @param {Float32Array} signal
+   * @param {number} centerSample
+   * @param {Float32Array} outDb
+   * @param {Uint8Array} outAux
+   * @param {number} outOffset
+   * @param {'rainbowgram'|'group_delay'|'coherence'} mode
+   * @param {object} [phaseState]
+   */
+  computeFramePhaseAux(signal, centerSample, outDb, outAux, outOffset, mode, phaseState) {
+    const re = this.re;
+    const im = this.im;
+    const win = this.window;
+    const winLength = this.winLength;
+    const sigLen = signal.length;
+    const start = centerSample - this.halfWin;
+
+    re.fill(0);
+    im.fill(0);
+
+    const nStart = Math.max(0, -start);
+    const nEnd = Math.min(winLength, sigLen - start);
+    for (let n = nStart; n < nEnd; n++) {
+      re[n] = signal[start + n] * win[n];
+    }
+    this.fft.forward(re, im);
+
+    if (mode === 'group_delay') {
+      this._ensureGroupDelayBuffers();
+      const reT = this._reT;
+      const imT = this._imT;
+      const tWin = this._tWin;
+      reT.fill(0);
+      imT.fill(0);
+      for (let n = nStart; n < nEnd; n++) {
+        reT[n] = signal[start + n] * tWin[n];
+      }
+      this.fft.forward(reT, imT);
+      this._emitDbAndGroupDelay(outDb, outAux, outOffset);
+      return;
+    }
+
+    this._emitDbAndPhase(outDb, outAux, outOffset, mode, phaseState, start);
+  }
+
+  /**
+   * Streaming ring-buffer version of computeFramePhaseAux.
+   */
+  computeRingFramePhaseAux(ringBuffer, writePos, outDb, outAux, outOffset, mode, phaseState) {
+    const re = this.re;
+    const im = this.im;
+    const win = this.window;
+    const winLength = this.winLength;
+    const ringLen = ringBuffer.length;
+    let readStart = (writePos - winLength) % ringLen;
+    if (readStart < 0) readStart += ringLen;
+
+    re.fill(0);
+    im.fill(0);
+    let readIdx = readStart;
+    for (let n = 0; n < winLength; n++) {
+      re[n] = ringBuffer[readIdx] * win[n];
+      readIdx++;
+      if (readIdx === ringLen) readIdx = 0;
+    }
+    this.fft.forward(re, im);
+
+    if (mode === 'group_delay') {
+      this._ensureGroupDelayBuffers();
+      const reT = this._reT;
+      const imT = this._imT;
+      const tWin = this._tWin;
+      reT.fill(0);
+      imT.fill(0);
+      readIdx = readStart;
+      for (let n = 0; n < winLength; n++) {
+        reT[n] = ringBuffer[readIdx] * tWin[n];
+        readIdx++;
+        if (readIdx === ringLen) readIdx = 0;
+      }
+      this.fft.forward(reT, imT);
+      this._emitDbAndGroupDelay(outDb, outAux, outOffset);
+      return;
+    }
+
+    const startSample = phaseState ? phaseState.frameIndex * this.meta.hopLength : 0;
+    if (phaseState) phaseState.frameIndex++;
+    this._emitDbAndPhase(outDb, outAux, outOffset, mode, phaseState, startSample);
+  }
+
+  /**
+   * Compute dB magnitude and Auger-Flandrin local group delay (-dphi/dw = Re(S_{t*h}/S_h)),
+   * matching the time-reassignment offset in librosa.reassigned_spectrogram, scaled to +/- W/4.
+   */
+  _emitDbAndGroupDelay(outDb, outAux, outOffset) {
+    const re = this.re;
+    const im = this.im;
+    const reT = this._reT;
+    const imT = this._imT;
+    const nBins = this.nBins;
+    const lastBin = nBins - 1;
+    const invCG = this.invCG;
+    const twoInvCG = this.twoInvCG;
+    // Scale full color range to +/- W/4 (effective support of tapered analysis window)
+    const invQuarterL = 1.0 / Math.max(1, this.winLength * 0.25);
+
+    for (let k = 0; k < nBins; k++) {
+      const rk = re[k];
+      const ik = im[k];
+      const pow = rk * rk + ik * ik;
+      const scale = k === 0 || k === lastBin ? invCG : twoInvCG;
+      const mag = Math.sqrt(pow) * scale;
+      outDb[outOffset + k] = Math.max(DB_FLOOR, LOG10_20 * Math.log(mag + EPS_AMP));
+
+      let norm = 0.5;
+      if (pow > 1e-18) {
+        const tau = (reT[k] * rk + imT[k] * ik) / pow; // samples relative to window center
+        norm = Math.max(0, Math.min(1, 0.5 + 0.5 * tau * invQuarterL));
+      }
+      outAux[outOffset + k] = Math.round(norm * 255);
+    }
+  }
+
+  _emitDbAndPhase(outDb, outAux, outOffset, mode, phaseState, startSample) {
+    const re = this.re;
+    const im = this.im;
+    const nBins = this.nBins;
+    const lastBin = nBins - 1;
+    const invCG = this.invCG;
+    const twoInvCG = this.twoInvCG;
+    const TWO_PI = 2 * Math.PI;
+    const INV_TWO_PI = 1 / TWO_PI;
+    const INV_PI = 1 / Math.PI;
+    const fftSize = this.meta.fftSize;
+
+    if (mode === 'rainbowgram') {
+      // Librosa-style Rainbowgram: demodulated phase wrap(angle(X) - 2*pi*k*start/N) in [-pi, pi]
+      const startModN = ((startSample % fftSize) + fftSize) % fftSize;
+      const phaseStep = (TWO_PI * startModN) / fftSize;
+
+      for (let k = 0; k < nBins; k++) {
+        const rk = re[k];
+        const ik = im[k];
+        const scale = k === 0 || k === lastBin ? invCG : twoInvCG;
+        const mag = Math.hypot(rk, ik) * scale;
+        if (outDb) {
+          outDb[outOffset + k] = Math.max(DB_FLOOR, LOG10_20 * Math.log(mag + EPS_AMP));
+        }
+        if (outAux) {
+          let norm = 0.5;
+          if (mag > 1e-7) {
+            let ph = Math.atan2(ik, rk) - k * phaseStep;
+            ph -= TWO_PI * Math.round(ph * INV_TWO_PI);
+            norm = Math.max(0, Math.min(1, 0.5 + 0.5 * (ph * INV_PI)));
+          }
+          outAux[outOffset + k] = Math.round(norm * 255);
+        }
+      }
+      return;
+    }
+
+    // Instantaneous Frequency (librosa.ifgram / reassigned_spectrogram frequency offset):
+    // heterodyned temporal phase derivative scaled to +/- 1 FFT bin (clamped to +/- pi)
+    const prevRe = phaseState.prevRe;
+    const prevIm = phaseState.prevIm;
+    const hasPrev = phaseState.hasPrev;
+    const expectedBinStep = (TWO_PI * this.meta.hopLength) / fftSize;
+    const maxDevRad = Math.min(expectedBinStep, Math.PI);
+    const invMaxDev = 1.0 / Math.max(1e-6, maxDevRad);
+
+    for (let k = 0; k < nBins; k++) {
+      const rk = re[k];
+      const ik = im[k];
+      const scale = k === 0 || k === lastBin ? invCG : twoInvCG;
+      const mag = Math.hypot(rk, ik) * scale;
+      if (outDb) {
+        outDb[outOffset + k] = Math.max(DB_FLOOR, LOG10_20 * Math.log(mag + EPS_AMP));
+      }
+
+      if (outAux) {
+        let norm = 0.5;
+        if (hasPrev && mag > 1e-7) {
+          const cr = rk * prevRe[k] + ik * prevIm[k];
+          const ci = ik * prevRe[k] - rk * prevIm[k];
+          const dPhi = Math.atan2(ci, cr);
+          let dev = dPhi - k * expectedBinStep;
+          dev -= TWO_PI * Math.round(dev * INV_TWO_PI);
+          norm = Math.max(0, Math.min(1, 0.5 + 0.5 * (dev * invMaxDev)));
+        }
+        outAux[outOffset + k] = Math.round(norm * 255);
+      }
+
+      prevRe[k] = rk;
+      prevIm[k] = ik;
+    }
+
+    phaseState.hasPrev = true;
   }
 }
 

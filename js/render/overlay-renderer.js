@@ -97,12 +97,16 @@ export function computeLayout(
   numChannels,
   transform = 'mel',
   monitorMode = 'stereo',
-  stereoMode = 'ms'
+  stereoMode = 'ms',
+  stftDisplay = 'magnitude'
 ) {
   const compact = width < 640;
   const isCqt = transform === 'cqt';
+  const isBivariate =
+    (transform === 'linear' || transform === 'log') &&
+    (stftDisplay === 'rainbowgram' || stftDisplay === 'if_dev' || stftDisplay === 'group_delay');
   const marginLeft = isCqt ? (compact ? 68 : 88) : compact ? 46 : 58;
-  const marginRight = compact ? 48 : 58;
+  const marginRight = isBivariate ? (compact ? 82 : 98) : compact ? 48 : 58;
   const marginTop = 14;
   const marginBottom = 38;
   const showDual = numChannels > 1 && monitorMode === 'stereo';
@@ -163,12 +167,14 @@ export function computeLayout(
     });
   }
 
-  const colorbarW = compact ? 10 : 12;
+  const colorbarW = isBivariate ? (compact ? 38 : 50) : compact ? 10 : 12;
+  const colorbarGap = isBivariate ? (compact ? 10 : 14) : compact ? 8 : 10;
   const colorbar = {
-    x: marginLeft + plotW + (compact ? 8 : 10),
+    x: marginLeft + plotW + colorbarGap,
     y: marginTop,
     w: colorbarW,
     h: totalPlotH,
+    isBivariate,
   };
 
   return {
@@ -329,7 +335,7 @@ export class OverlayRenderer {
     this._drawPlayhead(ctx, layout, tStart, tEnd, currentTime, isRecording);
 
     // 5. Colorbar (right)
-    this._drawColorbar(ctx, layout.colorbar, state, layout.compact);
+    this._drawColorbar(ctx, layout.colorbar, state, meta, layout.compact);
 
     // 6. Interactive crosshair & telemetry readout
     if (crosshair && crosshair.active && hasData) {
@@ -688,10 +694,23 @@ export class OverlayRenderer {
     ctx.restore();
   }
 
-  _drawColorbar(ctx, cb, state, compact) {
-    const lut = getColormapLUT(state.colormap, state.colormapInvert);
-    const steps = Math.max(16, Math.round(cb.h));
+  _getActiveDisplayMode(state) {
+    if (state.transform !== 'linear' && state.transform !== 'log') return 'magnitude';
+    return state.stftDisplay || 'magnitude';
+  }
 
+  _drawColorbar(ctx, cb, state, meta, compact) {
+    const displayMode = this._getActiveDisplayMode(state);
+    const isBivariate =
+      displayMode === 'rainbowgram' || displayMode === 'if_dev' || displayMode === 'group_delay';
+
+    if (isBivariate) {
+      this._drawBivariateColorbar(ctx, cb, state, meta, compact, displayMode);
+      return;
+    }
+
+    const steps = Math.max(16, Math.round(cb.h));
+    const lut = getColormapLUT(state.colormap, state.colormapInvert);
     for (let i = 0; i < steps; i++) {
       const norm = 1 - i / (steps - 1);
       const idx = Math.round(norm * 255) * 4;
@@ -717,7 +736,6 @@ export class OverlayRenderer {
     ctx.fillStyle = '#9ca3af';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-
     for (let i = 0; i <= nTicks; i++) {
       const frac = i / nTicks;
       const db = state.dbMax - frac * dbSpan;
@@ -729,6 +747,140 @@ export class OverlayRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText('dB', cb.x + cb.w + 5, cb.y + cb.h + 12);
+  }
+
+  /**
+   * Transposed 2D bivariate colorbar: dB vertical (top=maxDb, bottom=minDb) x Phase/IF/GD horizontal
+   * (left=-max, center=0, right=+max) blended over the active phase background.
+   */
+  _drawBivariateColorbar(ctx, cb, state, meta, compact, displayMode) {
+    const isDiverging = displayMode === 'if_dev' || displayMode === 'group_delay';
+    const w = Math.max(8, Math.round(cb.w));
+    const h = Math.max(16, Math.round(cb.h));
+
+    if (!this._bivCanvas) {
+      this._bivCanvas = document.createElement('canvas');
+      this._bivCtx = this._bivCanvas.getContext('2d');
+    }
+    if (this._bivCanvas.width !== w || this._bivCanvas.height !== h) {
+      this._bivCanvas.width = w;
+      this._bivCanvas.height = h;
+    }
+
+    const bCtx = this._bivCtx;
+    const img = bCtx.createImageData(w, h);
+    const out = img.data;
+    const lut = isDiverging
+      ? null
+      : getColormapLUT(state.rainbowColormap || 'twilight_shifted', state.colormapInvert);
+    const isTwilight = !isDiverging && state.rainbowColormap === 'twilight';
+    const bgR = isTwilight ? 128 : 9;
+    const bgG = isTwilight ? 128 : 12;
+    const bgB = isTwilight ? 128 : 17;
+
+    // Precompute horizontal color row (w entries)
+    const rowR = new Uint8Array(w);
+    const rowG = new Uint8Array(w);
+    const rowB = new Uint8Array(w);
+    for (let px = 0; px < w; px++) {
+      const xNorm = px / Math.max(1, w - 1);
+      if (isDiverging) {
+        const gd = xNorm * 2 - 1;
+        const k = Math.min(1, Math.abs(gd) * 1.4);
+        if (gd < 0) {
+          rowR[px] = Math.round((0.94 + (0.22 - 0.94) * k) * 255);
+          rowG[px] = Math.round((0.96 + (0.74 - 0.96) * k) * 255);
+          rowB[px] = Math.round((0.98 + (0.97 - 0.98) * k) * 255);
+        } else {
+          rowR[px] = Math.round((0.94 + (0.98 - 0.94) * k) * 255);
+          rowG[px] = Math.round((0.96 + (0.57 - 0.96) * k) * 255);
+          rowB[px] = Math.round((0.98 + (0.24 - 0.98) * k) * 255);
+        }
+      } else {
+        const idx = Math.round(xNorm * 255) * 4;
+        rowR[px] = lut[idx];
+        rowG[px] = lut[idx + 1];
+        rowB[px] = lut[idx + 2];
+      }
+    }
+
+    for (let py = 0; py < h; py++) {
+      const yNorm = 1 - py / Math.max(1, h - 1);
+      const a = isDiverging ? (yNorm > 0.0001 ? Math.pow(yNorm, 0.82) : 0) : yNorm;
+      const rowOff = py * w * 4;
+      for (let px = 0; px < w; px++) {
+        const idx = rowOff + px * 4;
+        out[idx] = Math.round(bgR + (rowR[px] - bgR) * a);
+        out[idx + 1] = Math.round(bgG + (rowG[px] - bgG) * a);
+        out[idx + 2] = Math.round(bgB + (rowB[px] - bgB) * a);
+        out[idx + 3] = 255;
+      }
+    }
+    bCtx.putImageData(img, 0, 0);
+    ctx.drawImage(this._bivCanvas, cb.x, cb.y, cb.w, cb.h);
+
+    ctx.strokeStyle = 'rgba(139, 148, 158, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(
+      Math.round(cb.x) + 0.5,
+      Math.round(cb.y) + 0.5,
+      cb.w - 1,
+      Math.round(cb.h) - 1
+    );
+
+    // Vertical dB ticks on right (consistent with Magnitude mode)
+    const dbSpan = Math.max(1, state.dbMax - state.dbMin);
+    const nTicks = Math.max(3, Math.min(7, Math.floor(cb.h / 45)));
+    ctx.font = `${compact ? 9 : 10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#9ca3af';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i <= nTicks; i++) {
+      const frac = i / nTicks;
+      const db = state.dbMax - frac * dbSpan;
+      const py = cb.y + frac * cb.h;
+      ctx.fillText(`${Math.round(db)}`, cb.x + cb.w + 6, py);
+    }
+
+    // Horizontal ticks along bottom row 1 (-max, 0, +max)
+    let unit = 'rad';
+    let minLabel = '−π';
+    let maxLabel = '+π';
+    if (displayMode === 'group_delay') {
+      unit = 'ms';
+      const quarterWinMs =
+        meta && meta.winLength && meta.sampleRate
+          ? (meta.winLength / (4 * meta.sampleRate)) * 1000
+          : (state.windowMs || 40) * 0.25;
+      const maxStr = quarterWinMs >= 10 ? quarterWinMs.toFixed(0) : quarterWinMs.toFixed(1);
+      minLabel = `−${maxStr}`;
+      maxLabel = `+${maxStr}`;
+    } else if (displayMode === 'if_dev') {
+      unit = 'Hz';
+      const hopSec = meta?.hopSeconds || Math.max(0.0005, (state.hopMs || 10) / 1000);
+      const binHz = meta && meta.sampleRate && meta.fftSize ? meta.sampleRate / meta.fftSize : 25;
+      const maxHz = Math.min(binHz, 0.5 / hopSec);
+      const maxStr = maxHz >= 10 ? String(Math.round(maxHz)) : maxHz.toFixed(1);
+      minLabel = `−${maxStr}`;
+      maxLabel = `+${maxStr}`;
+    }
+
+    const overhang = compact ? 4 : 6;
+    ctx.fillStyle = '#9ca3af';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(minLabel, cb.x - overhang, cb.y + cb.h + 5);
+    ctx.textAlign = 'center';
+    ctx.fillText('0', cb.x + cb.w / 2, cb.y + cb.h + 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(maxLabel, cb.x + cb.w + overhang, cb.y + cb.h + 5);
+
+    // Both unit labels aligned cleanly on row 2
+    ctx.fillStyle = '#8b949e';
+    ctx.textAlign = 'center';
+    ctx.fillText(unit, cb.x + cb.w / 2, cb.y + cb.h + 19);
+    ctx.textAlign = 'left';
+    ctx.fillText('dB', cb.x + cb.w + 6, cb.y + cb.h + 19);
   }
 
   _drawCrosshair(ctx, layout, crosshair, tStart, tEnd, state, renderer) {
@@ -774,9 +926,37 @@ export class OverlayRenderer {
     }
     ctx.setLineDash([]);
 
-    // Query exact dB values
+    // Query exact dB (and optional phase aux) values
     const db0 = renderer.getDbAt(0, timeSec, binIndex);
     const db1 = renderer.numChannels > 1 ? renderer.getDbAt(1, timeSec, binIndex) : null;
+    const displayMode = this._getActiveDisplayMode(state);
+    const formatAux = (chIdx, dbVal) => {
+      if (dbVal === null || displayMode === 'magnitude') return '';
+      const aux = renderer.getAuxAt(chIdx, timeSec, binIndex);
+      if (displayMode === 'rainbowgram') {
+        const rad = (aux * 2 - 1) * Math.PI;
+        return `  (${rad >= 0 ? '+' : '−'}${Math.abs(rad).toFixed(2)} rad)`;
+      }
+      if (displayMode === 'if_dev') {
+        const hopSec = renderer.meta?.hopSeconds || Math.max(0.0005, (state.hopMs || 10) / 1000);
+        const binHz =
+          renderer.meta && renderer.meta.sampleRate && renderer.meta.fftSize
+            ? renderer.meta.sampleRate / renderer.meta.fftSize
+            : 25;
+        const maxHz = Math.min(binHz, 0.5 / hopSec);
+        const df = (aux * 2 - 1) * maxHz;
+        return `  (${df >= 0 ? '+' : '−'}${Math.abs(df).toFixed(1)} Hz)`;
+      }
+      if (displayMode === 'group_delay') {
+        const quarterWinMs =
+          renderer.meta && renderer.meta.winLength && renderer.meta.sampleRate
+            ? (renderer.meta.winLength / (4 * renderer.meta.sampleRate)) * 1000
+            : (state.windowMs || 40) * 0.25;
+        const gdMs = (aux * 2 - 1) * quarterWinMs;
+        return `  (${gdMs >= 0 ? '+' : '−'}${Math.abs(gdMs).toFixed(1)} ms)`;
+      }
+      return '';
+    };
 
     const freqLine =
       state.transform === 'chroma'
@@ -795,10 +975,10 @@ export class OverlayRenderer {
     if (renderer.numChannels > 1) {
       const ch0Name = state.stereoMode === 'lr' ? 'Left: ' : 'Mid:  ';
       const ch1Name = state.stereoMode === 'lr' ? 'Right:' : 'Side: ';
-      lines.push(`${ch0Name} ${db0 !== null ? `${db0.toFixed(1)} dB` : '—'}`);
-      lines.push(`${ch1Name} ${db1 !== null ? `${db1.toFixed(1)} dB` : '—'}`);
+      lines.push(`${ch0Name} ${db0 !== null ? `${db0.toFixed(1)} dB${formatAux(0, db0)}` : '—'}`);
+      lines.push(`${ch1Name} ${db1 !== null ? `${db1.toFixed(1)} dB${formatAux(1, db1)}` : '—'}`);
     } else {
-      lines.push(`Mag:  ${db0 !== null ? `${db0.toFixed(1)} dB` : '—'}`);
+      lines.push(`Mag:  ${db0 !== null ? `${db0.toFixed(1)} dB${formatAux(0, db0)}` : '—'}`);
     }
 
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
