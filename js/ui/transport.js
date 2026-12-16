@@ -9,17 +9,21 @@
 import { TEST_SIGNALS } from '../audio/test-signals.js';
 import { formatTime } from '../render/overlay-renderer.js';
 
-const MONITOR_ORDER_MS = ['stereo', 'mid', 'side'];
-const MONITOR_ORDER_LR = ['stereo', 'left', 'right'];
-const MONITOR_LABELS = {
-  stereo: 'Stereo ↻',
-  mid: 'Mid ↻',
-  side: 'Side ↻',
-  left: 'Left ↻',
-  right: 'Right ↻',
-};
 const MIN_SPEED = 0.05;
 const MAX_SPEED = 16.0;
+
+function formatCompactStereoLabel(stereoMode, monitorMode) {
+  const prefix = stereoMode === 'lr' ? 'L/R' : 'M/S';
+  const viewNames = {
+    stereo: 'Both',
+    mid: 'Mid',
+    side: 'Side',
+    left: 'Left',
+    right: 'Right',
+  };
+  const view = viewNames[monitorMode] || 'Both';
+  return `${prefix} · ${view} ▾`;
+}
 
 function formatSpeed(rate) {
   return `${parseFloat(rate.toFixed(3))}×`;
@@ -71,6 +75,7 @@ export class TransportController {
       speedDropdown: q('speed-dropdown'),
       speedPresetItems: Array.from(document.querySelectorAll('.speed-preset-item')),
       btnLoop: q('btn-loop'),
+      stereoControlsWide: q('stereo-controls-wide'),
       stereoModeGroup: q('stereo-mode-group'),
       stereoModeButtons: Array.from(document.querySelectorAll('[data-stereo-mode]')),
       topMonitorGroup: q('top-monitor-group'),
@@ -78,6 +83,17 @@ export class TransportController {
       btnMonitorCh1: q('btn-monitor-ch1'),
       btnTopMonitor: q('btn-top-monitor'),
       monitorButtons: Array.from(document.querySelectorAll('[data-monitor]')),
+      stereoDropdown: q('stereo-dropdown'),
+      stereoMenuViewButtons: Array.from(document.querySelectorAll('[data-stereo-view]')),
+      stereoMenuViewCh0: q('btn-menu-view-ch0'),
+      stereoMenuViewCh1: q('btn-menu-view-ch1'),
+      stereoMenuSubBoth: q('stereo-menu-sub-both'),
+      stereoMenuLblCh0: q('stereo-menu-lbl-ch0'),
+      stereoMenuSubCh0: q('stereo-menu-sub-ch0'),
+      stereoMenuKbdCh0: q('stereo-menu-kbd-ch0'),
+      stereoMenuLblCh1: q('stereo-menu-lbl-ch1'),
+      stereoMenuSubCh1: q('stereo-menu-sub-ch1'),
+      stereoMenuKbdCh1: q('stereo-menu-kbd-ch1'),
       btnExportMenu: q('btn-export-menu'),
       btnToggleControls: q('btn-toggle-controls'),
 
@@ -160,6 +176,7 @@ export class TransportController {
       return;
     }
     this._closeExportMenu();
+    this._closeStereoMenu();
     menu.hidden = false;
     this.el.btnSpeedPresets.setAttribute('aria-expanded', 'true');
     this.el.btnSpeedPresets.classList.add('active');
@@ -204,6 +221,7 @@ export class TransportController {
       return;
     }
     this._closeSpeedMenu();
+    this._closeStereoMenu();
     this._exportAnchor = anchorEl;
     menu.hidden = false;
     anchorEl.setAttribute('aria-expanded', 'true');
@@ -226,6 +244,36 @@ export class TransportController {
       this._exportAnchor.classList.remove('active');
       this._exportAnchor = null;
     }
+  }
+
+  _openStereoMenu() {
+    const menu = this.el.stereoDropdown;
+    if (!menu) return;
+    if (!menu.hidden) {
+      this._closeStereoMenu();
+      return;
+    }
+    this._closeSpeedMenu();
+    this._closeExportMenu();
+    menu.hidden = false;
+    this.el.btnTopMonitor.setAttribute('aria-expanded', 'true');
+    this.el.btnTopMonitor.classList.add('active');
+
+    const rect = this.el.btnTopMonitor.getBoundingClientRect();
+    const menuW = menu.offsetWidth || 228;
+    const menuH = menu.offsetHeight || 200;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+    const top = Math.min(window.innerHeight - menuH - 8, rect.bottom + 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+  }
+
+  _closeStereoMenu() {
+    const menu = this.el.stereoDropdown;
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    this.el.btnTopMonitor.setAttribute('aria-expanded', 'false');
+    this.el.btnTopMonitor.classList.toggle('active', this._monitorMode !== 'stereo');
   }
 
   _bindEvents() {
@@ -387,7 +435,7 @@ export class TransportController {
       });
     }
 
-    // Stereo / Mid / Side (or Stereo / Left / Right) view & monitor selector
+    // Both / Mid / Side (or Both / Left / Right) view & monitor selector
     for (const btn of el.monitorButtons) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.monitor;
@@ -395,14 +443,19 @@ export class TransportController {
         this.cb.onMonitorMode(mode);
       });
     }
-    el.btnTopMonitor.addEventListener('click', () => {
+    el.btnTopMonitor.addEventListener('click', (e) => {
       if (!this._isStereo) return;
-      const order = this._stereoMode === 'lr' ? MONITOR_ORDER_LR : MONITOR_ORDER_MS;
-      const idx = order.indexOf(this._monitorMode);
-      const next = order[(idx + 1) % order.length];
-      this.setMonitorMode(next);
-      this.cb.onMonitorMode(next);
+      e.stopPropagation();
+      this._openStereoMenu();
     });
+    for (const btn of el.stereoMenuViewButtons) {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.stereoView;
+        this.setMonitorMode(mode);
+        this._closeStereoMenu();
+        this.cb.onMonitorMode(mode);
+      });
+    }
 
     // Export dropdown menu (PNG & WAV)
     el.btnExportMenu.addEventListener('click', (e) => {
@@ -432,10 +485,19 @@ export class TransportController {
       ) {
         this._closeSpeedMenu();
       }
+      if (
+        el.stereoDropdown &&
+        !el.stereoDropdown.hidden &&
+        !el.stereoDropdown.contains(e.target) &&
+        !el.btnTopMonitor.contains(e.target)
+      ) {
+        this._closeStereoMenu();
+      }
     });
     window.addEventListener('resize', () => {
       this._closeExportMenu();
       this._closeSpeedMenu();
+      this._closeStereoMenu();
     });
 
     // Side panel toggle
@@ -443,11 +505,24 @@ export class TransportController {
     el.btnCloseDrawer.addEventListener('click', () => this.closeDrawer());
     el.drawerBackdrop.addEventListener('click', () => this.closeDrawer());
 
+    const selectChannel = (stereoMode, monitorMode) => {
+      if (!this._isStereo) return;
+      if (this._stereoMode !== stereoMode) {
+        this.setStereoMode(stereoMode);
+        this.setMonitorMode(monitorMode);
+        if (this.cb.onStereoMode) this.cb.onStereoMode(stereoMode, monitorMode);
+      } else {
+        this.setMonitorMode(monitorMode);
+        this.cb.onMonitorMode(monitorMode);
+      }
+    };
+
     // Keyboard shortcuts (ignore when typing in an input/select)
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         this._closeExportMenu();
         this._closeSpeedMenu();
+        this._closeStereoMenu();
         return;
       }
       const tag = document.activeElement && document.activeElement.tagName;
@@ -463,24 +538,15 @@ export class TransportController {
         e.preventDefault();
         this.cb.onStepTime(e.shiftKey ? 5 : 1);
       } else if (e.key === 'm' || e.key === 'M') {
-        const target = this._stereoMode === 'lr' ? 'left' : 'mid';
-        this.setMonitorMode(target);
-        this.cb.onMonitorMode(target);
+        selectChannel('ms', 'mid');
       } else if (e.key === 's' || e.key === 'S') {
-        const target = this._stereoMode === 'lr' ? 'right' : 'side';
-        this.setMonitorMode(target);
-        this.cb.onMonitorMode(target);
+        selectChannel('ms', 'side');
       } else if (e.key === 'l' || e.key === 'L') {
-        if (this._stereoMode === 'lr') {
-          this.setMonitorMode('left');
-          this.cb.onMonitorMode('left');
-        }
+        selectChannel('lr', 'left');
       } else if (e.key === 'r' || e.key === 'R') {
-        if (this._stereoMode === 'lr') {
-          this.setMonitorMode('right');
-          this.cb.onMonitorMode('right');
-        }
+        selectChannel('lr', 'right');
       } else if (e.key === 'b' || e.key === 'B') {
+        if (!this._isStereo) return;
         this.setMonitorMode('stereo');
         this.cb.onMonitorMode('stereo');
       } else if (e.key === '+' || e.key === '=') {
@@ -515,6 +581,33 @@ export class TransportController {
       this.el.btnMonitorCh1.dataset.monitor = isLR ? 'right' : 'side';
       this.el.btnMonitorCh1.textContent = isLR ? 'Right' : 'Side';
     }
+    if (this.el.stereoMenuViewCh0) {
+      this.el.stereoMenuViewCh0.dataset.stereoView = isLR ? 'left' : 'mid';
+    }
+    if (this.el.stereoMenuViewCh1) {
+      this.el.stereoMenuViewCh1.dataset.stereoView = isLR ? 'right' : 'side';
+    }
+    if (this.el.stereoMenuSubBoth) {
+      this.el.stereoMenuSubBoth.textContent = isLR ? 'Left + Right' : 'Mid + Side';
+    }
+    if (this.el.stereoMenuLblCh0) {
+      this.el.stereoMenuLblCh0.textContent = isLR ? 'Left-only' : 'Mid-only';
+    }
+    if (this.el.stereoMenuSubCh0) {
+      this.el.stereoMenuSubCh0.textContent = isLR ? '(L)' : '(L+R)/2';
+    }
+    if (this.el.stereoMenuKbdCh0) {
+      this.el.stereoMenuKbdCh0.textContent = isLR ? 'L' : 'M';
+    }
+    if (this.el.stereoMenuLblCh1) {
+      this.el.stereoMenuLblCh1.textContent = isLR ? 'Right-only' : 'Side-only';
+    }
+    if (this.el.stereoMenuSubCh1) {
+      this.el.stereoMenuSubCh1.textContent = isLR ? '(R)' : '(L−R)/2';
+    }
+    if (this.el.stereoMenuKbdCh1) {
+      this.el.stereoMenuKbdCh1.textContent = isLR ? 'R' : 'S';
+    }
     // Map active solo channel seamlessly across M/S <-> L/R
     if (this._monitorMode === 'mid' && isLR) this._monitorMode = 'left';
     else if (this._monitorMode === 'side' && isLR) this._monitorMode = 'right';
@@ -528,15 +621,23 @@ export class TransportController {
     for (const btn of this.el.monitorButtons) {
       btn.classList.toggle('active', btn.dataset.monitor === mode);
     }
-    this.el.btnTopMonitor.textContent = MONITOR_LABELS[mode] || 'Stereo ↻';
-    this.el.btnTopMonitor.classList.toggle('active', mode !== 'stereo');
+    for (const btn of this.el.stereoMenuViewButtons) {
+      const isActive = btn.dataset.stereoView === mode;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+    }
+    this.el.btnTopMonitor.textContent = formatCompactStereoLabel(this._stereoMode, mode);
+    const menuOpen = this.el.stereoDropdown && !this.el.stereoDropdown.hidden;
+    this.el.btnTopMonitor.classList.toggle('active', mode !== 'stereo' || menuOpen);
   }
 
   setStereoAvailable(isStereo) {
     this._isStereo = Boolean(isStereo);
+    if (this.el.stereoControlsWide) this.el.stereoControlsWide.hidden = !isStereo;
     if (this.el.stereoModeGroup) this.el.stereoModeGroup.hidden = !isStereo;
     this.el.topMonitorGroup.hidden = !isStereo;
     this.el.btnTopMonitor.hidden = !isStereo;
+    if (!isStereo) this._closeStereoMenu();
     for (const btn of this.el.monitorButtons) {
       btn.disabled = !isStereo;
     }
