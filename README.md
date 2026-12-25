@@ -44,13 +44,16 @@ Live app: **https://ronw.github.io/webstft/**
 
 ```text
 https://ronw.github.io/webstft/?demo=ms-demo&transform=mel&cmap=viridis&view=10&t=5.5
-https://ronw.github.io/webstft/?url=https://example.com/clip.wav&transform=cqt
+https://ronw.github.io/webstft/?url=https://archive.org/download/householdwords17_2611_librivox/householdwords17_03_dickens_64kb.mp3
 ```
+
+Live URL example: [Open LibriVox speech recording in WebSTFT](https://ronw.github.io/webstft/?url=https://archive.org/download/householdwords17_2611_librivox/householdwords17_03_dickens_64kb.mp3)
 
 - `url` — CORS-enabled HTTPS audio URL to load automatically
 - `demo` — built-in synthetic signal ID (`ms-demo`, `harmonic-cqt`, `calibration`)
 - `transform` — `linear`, `log`, `mel`, `cqt`, or `chroma`
 - `cmap` — `viridis`, `magma`, `inferno`, `plasma`, `cividis`, `turbo`, `grayscale`, `grayscale_r`
+- `stereo` — `ms` (Mid/Side, default) or `lr` (Left/Right)
 - `view` — visible time window in seconds (`0.5`–`60`)
 - `t` — initial seek position in seconds
 

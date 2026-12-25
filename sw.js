@@ -5,7 +5,7 @@
  * deployed to GitHub Pages roll out automatically when online.
  */
 
-const CACHE_NAME = 'webstft-v3';
+const CACHE_NAME = 'webstft-v4';
 
 const APP_SHELL_ASSETS = [
   './',

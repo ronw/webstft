@@ -612,6 +612,7 @@ async function startMicRecording(opts = {}) {
     state.numChannels = info.numChannels;
     state.isStereo = info.isStereo;
     state.hasAudio = false;
+    emptyStateEl.hidden = true;
     tileEpoch++;
     tilePlan = null;
     inFlightTile = null;
@@ -673,7 +674,11 @@ async function startMicRecording(opts = {}) {
     requestRender();
   } catch (err) {
     transport.setRecording(false);
-    if (!autoStart) {
+    if (autoStart) {
+      if (!state.hasAudio && !state.hasSpectrogram) {
+        emptyStateEl.hidden = false;
+      }
+    } else {
       transport.setStatus(err.message || 'Microphone start failed.', 'error');
     }
   }
@@ -894,8 +899,9 @@ if (initialUrl) {
     }
   });
 } else {
-  // Keep Mic as the default tab without auto-starting capture until user clicks Listen
+  // Auto-start live microphone listening by default (falls back to welcome card if denied/unavailable)
   transport.setActiveSourceTab('mic');
+  startMicRecording({ ...transport.getMicOptions(), autoStart: true });
 }
 
 // PWA Service Worker registration (HTTPS production only, to avoid sticky SW caches during local dev)
